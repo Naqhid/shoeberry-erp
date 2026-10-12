@@ -1,0 +1,23 @@
+USE shoeberry_erp;
+
+-- Remove masters that are no longer part of Shoeberry.
+DROP TABLE IF EXISTS price_segments;
+DROP TABLE IF EXISTS age_groups;
+
+-- Run this once against an existing Shoeberry ERP database.
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE brands ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE seasons ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE product_categories ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE product_types ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE genders ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE materials ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE colors ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE sizes ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE uoms ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE development_types ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE sample_types ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE priorities ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE plm_stages ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS image_url VARCHAR(500) NULL AFTER status;

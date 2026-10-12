@@ -1,0 +1,7 @@
+import { createContext, useCallback, useContext, useState } from "react";
+import type { ReactNode } from "react";
+import { CheckCircle2, CircleAlert, Info, X } from "lucide-react";
+type Kind="success"|"error"|"info"; type Toast={id:number;message:string;kind:Kind};
+const Ctx=createContext<(message:string,kind?:Kind)=>void>(()=>{});
+export const useToast=()=>useContext(Ctx);
+export function ToastProvider({children}:{children:ReactNode}){const [items,setItems]=useState<Toast[]>([]);const toast=useCallback((message:string,kind:Kind="success")=>{const id=Date.now()+Math.random();setItems(v=>[...v,{id,message,kind}]);window.setTimeout(()=>setItems(v=>v.filter(x=>x.id!==id)),4200)},[]);return <Ctx.Provider value={toast}>{children}<div className="fixed right-4 top-4 z-[100] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">{items.map(item=><div key={item.id} className={`flex items-start gap-3 rounded-xl border bg-white p-4 shadow-xl ${item.kind==="error"?"border-rose-200":item.kind==="info"?"border-sky-200":"border-emerald-200"}`}><span className={item.kind==="error"?"text-rose-600":item.kind==="info"?"text-sky-600":"text-emerald-600"}>{item.kind==="error"?<CircleAlert size={19}/>:item.kind==="info"?<Info size={19}/>:<CheckCircle2 size={19}/>}</span><p className="flex-1 text-sm text-slate-700">{item.message}</p><button onClick={()=>setItems(v=>v.filter(x=>x.id!==item.id))} className="text-slate-400 hover:text-slate-700" aria-label="Dismiss toast"><X size={16}/></button></div>)}</div></Ctx.Provider>}

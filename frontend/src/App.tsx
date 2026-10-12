@@ -1,0 +1,73 @@
+import { useState } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Bell, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
+import DashboardPage from "./pages/DashboardPage";
+import NPDTrackerPage from "./pages/NPDTrackerPage";
+import NPDRequestPage from "./pages/NPDRequestPage";
+import StyleColourwaysPage from "./pages/StyleColourwaysPage";
+import SampleMaterialsPage from "./pages/SampleMaterialsPage";
+import SamplePlanningPage from "./pages/SamplePlanningPage";
+import TechSpecificationPage from "./pages/TechSpecificationPage";
+import BomBotPage from "./pages/BomBotPage";
+import TechPackPage from "./pages/TechPackPage";
+import SampleProductionPage from "./pages/SampleProductionPage";
+import TestingQCPage from "./pages/TestingQCPage";
+import CustomerFeedbackPage from "./pages/CustomerFeedbackPage";
+import ApprovalsReleasePage from "./pages/ApprovalsReleasePage";
+import ReportsAnalyticsPage from "./pages/ReportsAnalyticsPage";
+import MasterDataPage from "./pages/MasterDataPage";
+import { ToastProvider, useToast } from "./components/ToastProvider";
+import type { ComponentType } from "react";
+import { groups, masterNames, masterToSlug, pageToSlug, slugToMaster, slugToPage } from "./nav";
+
+const pages: Record<string, ComponentType> = {
+ "Dashboard":DashboardPage,"NPD Tracker":NPDTrackerPage,"NPD Request":NPDRequestPage,"Style & Colourways":StyleColourwaysPage,"Sample Materials":SampleMaterialsPage,"Sample Planning":SamplePlanningPage,"Tech Specification":TechSpecificationPage,"BOM / BOT":BomBotPage,"Tech Pack":TechPackPage,"Sample Production":SampleProductionPage,"Testing & QC":TestingQCPage,"Customer Feedback":CustomerFeedbackPage,"Approvals & Release":ApprovalsReleasePage,"Reports & Analytics":ReportsAnalyticsPage
+};
+function Shell(){
+ const navigate=useNavigate(); const location=useLocation(); const params=useParams();
+ const [collapsed,setCollapsed]=useState(false); const [mobileOpen,setMobileOpen]=useState(false); const [globalSearch,setGlobalSearch]=useState(""); const toast=useToast();
+ // Derive the active page/master from the URL.
+ const isMaster=location.pathname.startsWith("/master-data");
+ const active=isMaster?"Master Data":(slugToPage[location.pathname.replace(/^\//,"")]||"Dashboard");
+ const activeMaster=isMaster?(slugToMaster[params.master||""]||masterNames[0]):masterNames[0];
+ const masterOpen=isMaster;
+ const goTo=(name:string)=>{setMobileOpen(false); navigate(name==="Master Data"?`/master-data/${masterToSlug[masterNames[0]]}`:`/${pageToSlug[name]||""}`);};
+ const goToMaster=(m:string)=>{setMobileOpen(false); navigate(`/master-data/${masterToSlug[m]}`);};
+ const iconFor=(name:string)=>{const common="w-[20px] shrink-0 text-center text-[16px] leading-none"; const map:Record<string,string>={"Dashboard":"▦","NPD Tracker":"⌘","NPD Request":"＋","Style & Colourways":"◈","Sample Materials":"▤","Sample Planning":"◷","Tech Specification":"⌗","BOM / BOT":"◇","Tech Pack":"▧","Sample Production":"⚒","Testing & QC":"✓","Customer Feedback":"☏","Approvals & Release":"♢","Master Data":"▦","Reports & Analytics":"▥"};return <span className={common}>{map[name]||"◇"}</span>;};
+ return <div className="min-h-screen bg-[#f4f7fa] text-[#243447]">
+  {mobileOpen&&<button aria-label="Close menu" className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden" onClick={()=>setMobileOpen(false)}/>}
+  {/* Full-width dark navy brand header — mirrors the mockup .top bar. */}
+  <header className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-4 bg-[#142b45] px-5 py-3.5 text-white md:px-6">
+   <div className="flex items-center gap-3">
+    <button className="rounded-lg p-2 text-white/80 hover:bg-white/10 lg:hidden" onClick={()=>setMobileOpen(true)} aria-label="Open menu"><Menu size={20}/></button>
+    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#e6b86b] text-lg font-bold text-[#142b45]">T</div>
+    <div className="min-w-0"><div className="text-[16px] font-bold leading-tight tracking-wide">TexNode PLM</div><div className="mt-0.5 text-[9px] tracking-[.14em] text-white/60">PRODUCT LIFECYCLE MANAGEMENT</div></div>
+   </div>
+   <div className="flex items-center gap-2 md:gap-3">
+    <span className="hidden rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/90 sm:inline-flex">Footwear · PED</span>
+    <span className="hidden rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white/90 sm:inline-flex">Prototype · Demo data</span>
+    <button className="inline-flex items-center gap-2 rounded-lg bg-white px-3.5 py-2 text-[12px] font-semibold text-[#142b45] hover:bg-[#f0f4f8]" onClick={()=>toast("Notifications: 6 approvals and 3 overdue tasks need attention.")}><Bell size={15}/> Notifications</button>
+   </div>
+  </header>
+  <aside className={`fixed bottom-0 left-0 top-[68px] z-40 flex flex-col border-r border-[#dce4ec] bg-white text-[#243447] transition-all duration-200 ${collapsed?"w-[76px]":"w-[270px]"} ${mobileOpen?"translate-x-0":"-translate-x-full lg:translate-x-0"}`}>
+   <div className="flex h-[52px] items-center border-b border-[#dce4ec] px-3"><button className="ml-auto hidden rounded-lg p-1.5 text-[#718096] hover:bg-[#f4f7fa] lg:block" onClick={()=>setCollapsed(v=>!v)} aria-label="Toggle sidebar">{collapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button><button className="ml-auto rounded-lg p-1.5 text-[#718096] hover:bg-[#f4f7fa] lg:hidden" onClick={()=>setMobileOpen(false)} aria-label="Close sidebar"><X size={18}/></button></div>
+   <nav className="flex-1 overflow-y-auto px-3 py-4">{groups.map(group=><div key={group.label} className="mb-5"><div className={`mb-2 px-3 text-[9px] font-bold tracking-[.19em] text-[#8795a5] ${collapsed?"text-center":""}`}>{collapsed?"•":group.label}</div>{group.items.map(name=><div key={name}><button title={collapsed?name:undefined} onClick={()=>goTo(name)} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[12px] transition ${active===name?"bg-[#e4edf6] text-[#173b5c] font-semibold shadow-sm":"text-[#243447] hover:bg-[#f4f7fa] hover:text-[#142b45]"}`}>{iconFor(name)}{!collapsed&&<><span className="flex-1">{name}</span></>}</button>{name==="Master Data"&&masterOpen&&!collapsed&&<div className="ml-4 border-l border-[#dce4ec] py-1 pl-3">{masterNames.map(m=><button key={m} onClick={()=>goToMaster(m)} className={`mb-0.5 block w-full rounded-md px-2.5 py-2 text-left text-[11px] ${active==="Master Data"&&activeMaster===m?"bg-[#e6b86b] font-semibold text-[#142b45]":"text-[#718096] hover:bg-[#f4f7fa] hover:text-white"}`}>{m}</button>)}</div>}</div>)}</div>)}</nav>
+   {!collapsed&&<div className="border-t border-[#dce4ec] p-4"><div className="rounded-xl bg-[#f4f7fa] p-3"><div className="text-[10px] font-semibold text-[#526274]">FOOTWEAR · PED</div><div className="mt-1 text-[10px] text-[#8795a5]">Prototype · Demo data</div></div></div>}
+  </aside>
+  <div className={`min-h-screen transition-all duration-200 ${collapsed?"lg:ml-[76px]":"lg:ml-[270px]"}`}>
+   <div className="flex h-[64px] items-center justify-between border-b border-[#dce4ec] bg-white px-5 md:px-8"><div><h1 className="text-[17px] font-bold text-[#142b45]">{active==="Master Data"?activeMaster:active}</h1><div className="mt-0.5 text-[10px] text-[#718096]">Product Development &amp; Engineering / {active==="Master Data"?`Master Data / ${activeMaster}`:active}</div></div><div className="flex items-center gap-3"><label className="hidden items-center gap-2 rounded-lg border border-[#dce4ec] bg-[#f8fafc] px-3 py-2 md:flex"><Search size={15} className="text-[#718096]"/><input value={globalSearch} onChange={e=>setGlobalSearch(e.target.value)} placeholder="Search workspace..." className="w-36 bg-transparent text-xs outline-none placeholder:text-[#8a98a9]"/></label><div className="grid h-9 w-9 place-items-center rounded-full bg-[#e8eff6] text-xs font-bold text-[#294967]">TS</div></div></div>
+   <main className="mx-auto max-w-[1600px] p-4 md:p-7"><div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><div className="mb-1 text-[10px] font-bold uppercase tracking-[.19em] text-[#527da4]">{active==="Master Data"?"MASTER SETUP":"PRODUCT LIFECYCLE MANAGEMENT"}</div><h2 className="text-[25px] font-bold tracking-[-.03em] text-[#142b45]">{active==="Master Data"?activeMaster:active}</h2><p className="mt-1 max-w-3xl text-[12px] text-[#718096]">{active==="Master Data"?`Manage ${activeMaster.toLowerCase()} reference data used throughout the footwear development workflow.`:pageSubtitle(active)}</p></div>{active!=="Master Data"&&active!=="NPD Request"&&<button onClick={()=>active==="Dashboard"?goTo("NPD Request"):toast(`${active}: ready to create a new record.`)} className="rounded-lg bg-[#142b45] px-4 py-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-[#203e5d]">＋ {active==="Dashboard"?"New NPD Request":`New ${active}`}</button>}</div>
+    <Routes>
+     <Route path="/" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
+     <Route path="/master-data" element={<Navigate to={`/master-data/${masterToSlug[masterNames[0]]}`} replace/>}/>
+     <Route path="/master-data/:master" element={<MasterDataPage key={activeMaster} activeMaster={activeMaster} onSelectMaster={goToMaster}/>}/>
+     {Object.keys(pages).map(name=><Route key={name} path={`/${pageToSlug[name]}`} element={<RenderPage name={name} pages={pages}/>}/>)}
+     <Route path="*" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
+    </Routes>
+    <footer className="mt-8 border-t border-[#dce4ec] pt-4 text-[10px] text-[#8a98a9]">TexNode PLM · Interactive prototype · Demo records unless connected to Master Data API</footer></main>
+  </div>
+ </div>
+}
+function RenderPage({name,pages}:{name:string;pages:Record<string,ComponentType>}){const Page=pages[name]||DashboardPage;return <Page key={name}/>;}
+function pageSubtitle(page:string){const subtitles:Record<string,string>={Dashboard:"A live overview of footwear development, milestones, approvals, and delivery health.","NPD Tracker":"Track every footwear style from request through sample approval and production release.","NPD Request":"Create and route new product development requests through the PED workflow.","Style & Colourways":"Manage style details, seasonal colourways, and customer-specific variants.","Sample Materials":"Coordinate upper, lining, outsole, and component materials for each sample.","Sample Planning":"Plan sample milestones, owners, capacity, and target completion dates.","Tech Specification":"Maintain construction, dimensions, material specifications, and technical requirements.","BOM / BOT":"Review bill of materials and bill of operations for footwear styles.","Tech Pack":"Compile technical documents and controlled revisions for sample production.","Sample Production":"Monitor sample room work orders, operation progress, and completion dates.","Testing & QC":"Record footwear test requirements, results, and quality disposition.","Customer Feedback":"Capture customer comments, fit feedback, and required revisions.","Approvals & Release":"Manage technical approvals, sign-offs, and controlled release status.","Reports & Analytics":"Review development performance, milestone trends, and delivery metrics."};return subtitles[page]||"Manage footwear product lifecycle information."}
+export default function App(){return <ToastProvider><Shell/></ToastProvider>}
