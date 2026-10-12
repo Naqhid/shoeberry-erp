@@ -28,7 +28,8 @@ function Shell(){
  const [collapsed,setCollapsed]=useState(false); const [mobileOpen,setMobileOpen]=useState(false); const [globalSearch,setGlobalSearch]=useState(""); const toast=useToast();
  // Derive the active page/master from the URL.
  const isMaster=location.pathname.startsWith("/master-data");
- const active=isMaster?"Master Data":(slugToPage[location.pathname.replace(/^\//,"")]||"Dashboard");
+ const isNpdRequest=location.pathname.startsWith("/npd-request");
+ const active=isMaster?"Master Data":isNpdRequest?"NPD Request":(slugToPage[location.pathname.replace(/^\//,"")]||"Dashboard");
  const activeMaster=isMaster?(slugToMaster[params.master||""]||masterNames[0]):masterNames[0];
  const masterOpen=isMaster;
  const goTo=(name:string)=>{setMobileOpen(false); navigate(name==="Master Data"?`/master-data/${masterToSlug[masterNames[0]]}`:`/${pageToSlug[name]||""}`);};
@@ -61,6 +62,7 @@ function Shell(){
      <Route path="/" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
      <Route path="/master-data" element={<Navigate to={`/master-data/${masterToSlug[masterNames[0]]}`} replace/>}/>
      <Route path="/master-data/:master" element={<MasterDataPage key={activeMaster} activeMaster={activeMaster} onSelectMaster={goToMaster}/>}/>
+     <Route path="/npd-request/:id" element={<NPDRequestById/>}/>
      {Object.keys(pages).map(name=><Route key={name} path={`/${pageToSlug[name]}`} element={<RenderPage name={name} pages={pages}/>}/>)}
      <Route path="*" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
     </Routes>
@@ -69,5 +71,6 @@ function Shell(){
  </div>
 }
 function RenderPage({name,pages}:{name:string;pages:Record<string,ComponentType>}){const Page=pages[name]||DashboardPage;return <Page key={name}/>;}
+function NPDRequestById(){const {id}=useParams();return <NPDRequestPage key={id} requestId={id}/>;}
 function pageSubtitle(page:string){const subtitles:Record<string,string>={Dashboard:"A live overview of footwear development, milestones, approvals, and delivery health.","NPD Tracker":"Track every footwear style from request through sample approval and production release.","NPD Request":"Create and route new product development requests through the PED workflow.","Style & Colourways":"Manage style details, seasonal colourways, and customer-specific variants.","Sample Materials":"Coordinate upper, lining, outsole, and component materials for each sample.","Sample Planning":"Plan sample milestones, owners, capacity, and target completion dates.","Tech Specification":"Maintain construction, dimensions, material specifications, and technical requirements.","BOM / BOT":"Review bill of materials and bill of operations for footwear styles.","Tech Pack":"Compile technical documents and controlled revisions for sample production.","Sample Production":"Monitor sample room work orders, operation progress, and completion dates.","Testing & QC":"Record footwear test requirements, results, and quality disposition.","Customer Feedback":"Capture customer comments, fit feedback, and required revisions.","Approvals & Release":"Manage technical approvals, sign-offs, and controlled release status.","Reports & Analytics":"Review development performance, milestone trends, and delivery metrics."};return subtitles[page]||"Manage footwear product lifecycle information."}
 export default function App(){return <ToastProvider><Shell/></ToastProvider>}

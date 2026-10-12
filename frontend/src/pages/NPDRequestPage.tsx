@@ -37,7 +37,7 @@ function ShoeIllustration() {
     <circle cx="80" cy="88" r="2" fill="#fff"/><circle cx="94" cy="91" r="2" fill="#fff"/><circle cx="108" cy="94" r="2" fill="#fff"/>
   </svg>;
 }
-export default function NPDRequestPage() {
+export default function NPDRequestPage({ requestId }: { requestId?: string | number } = {}) {
   const toast = useToast();
   const [form, setForm] = useState<RequestForm>(makeInitialForm);
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -67,6 +67,37 @@ export default function NPDRequestPage() {
     return () => { live = false; };
   }, []);
 
+  // When opened with a requestId (from the NPD Tracker), load that record from the backend.
+  useEffect(() => {
+    if (requestId == null || requestId === "") { setForm(makeInitialForm()); setApprovals([]); setAttachments([]); return; }
+    let live = true;
+    fetch(`${apiBase}/${requestId}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Request not found (${r.status})`))))
+      .then((data: Record<string, unknown>) => {
+        if (!live) return;
+        const checklist = typeof data.checklist === "string" ? JSON.parse(data.checklist as string) : (data.checklist as RequestForm["checklist"]);
+        setForm(old => ({
+          ...old,
+          id: (data.id as number) ?? null,
+          requestCode: String(data.requestCode ?? ""),
+          customer: String(data.customer ?? ""),
+          category: String(data.category ?? ""),
+          requestType: String(data.requestType ?? ""),
+          targetDate: String(data.targetDate ?? ""),
+          customerStyle: String(data.customerStyle ?? ""),
+          priority: String(data.priority ?? "Normal"),
+          description: String(data.description ?? ""),
+          approvalComment: String(data.approvalComment ?? ""),
+          checklist: checklist || old.checklist,
+          status: (data.status as RequestStatus) ?? "Draft"
+        }));
+        setApprovals(Array.isArray(data.approvals) ? (data.approvals as Approval[]) : []);
+        setAttachments(Array.isArray(data.attachments) ? (data.attachments as Attachment[]).map(a => ({ ...a, url: a.url })) : []);
+      })
+      .catch((e: Error) => { if (live) toast(e.message || "Could not load the request."); });
+    return () => { live = false; };
+  }, [requestId]);
+
   const formPayload = useMemo(() => ({ ...form, checklist: JSON.stringify(form.checklist) }), [form]);
   async function save(nextStatus: RequestStatus) {
     setBusy(true);
@@ -79,9 +110,21 @@ export default function NPDRequestPage() {
       });
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `API error (${response.status})`);
       const saved = await response.json();
+      const savedId: number | null = saved.id ?? form.id ?? null;
       if (saved.id) set("id", saved.id);
       set("status", nextStatus);
-      toast(nextStatus === "Draft" ? "NPD request draft saved." : "NPD request submitted for approval.");
+      // Automatically upload any staged images now that the request has an id (no separate step needed).
+      const hasPendingImages = attachments.some(a => a.file);
+      if (hasPendingImages && savedId) {
+        try {
+          await uploadAttachments(savedId);
+          toast(nextStatus === "Draft" ? "Draft saved and images uploaded." : "Request submitted and images uploaded.");
+        } catch {
+          toast("Request saved, but image upload failed. Try the Upload images button again.");
+        }
+      } else {
+        toast(nextStatus === "Draft" ? "NPD request draft saved." : "NPD request submitted for approval.");
+      }
     } catch (error) {
       toast(`Could not save to backend: ${error instanceof Error ? error.message : "Check the API server."}`);
     } finally { setBusy(false); }
@@ -112,11 +155,12 @@ export default function NPDRequestPage() {
     setAttachments(old => [...old, ...accepted.map(file => ({ name: file.name, file, preview: URL.createObjectURL(file) }))]);
     setChecklist("images", accepted.length > 0 || form.checklist.images);
   }
-  async function uploadAttachments() {
-    if (!form.id || !attachments.some(a => a.file)) return;
+  async function uploadAttachments(targetId?: number | null) {
+    const id = targetId ?? form.id;
+    if (!id || !attachments.some(a => a.file)) return;
     const data = new FormData();
     attachments.forEach(a => { if (a.file) data.append("images", a.file); });
-    const response = await fetch(`${apiBase}/${form.id}/attachments`, { method: "POST", body: data });
+    const response = await fetch(`${apiBase}/${id}/attachments`, { method: "POST", body: data });
     if (!response.ok) throw new Error("Attachment upload failed");
     const saved = await response.json();
     setAttachments(old => old.filter(a => !a.file).concat((saved.attachments || []).map((a: Attachment) => ({ ...a, url: a.url }))));
