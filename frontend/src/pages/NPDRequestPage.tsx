@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
+import { useNavigate } from "react-router-dom";
 import { CheckCircle2, ImagePlus, Paperclip, X, FileImage } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+
+// Default approval chain. Roles must match plm_roles.role_name so approvers can act on their step.
+const defaultApprovalChain = (): Approval[] => [
+  { id: 1, role: "Design Manager", approver: "—", status: "Pending" },
+  { id: 2, role: "PED Manager", approver: "—", status: "Pending" },
+  { id: 3, role: "Commercial / Costing", approver: "—", status: "Pending" },
+];
 
 type RequestStatus = "Draft" | "Pending Approval" | "Approved" | "Changes Required" | "Submitted";
 type RequestForm = {
@@ -39,6 +47,7 @@ function ShoeIllustration() {
 }
 export default function NPDRequestPage({ requestId }: { requestId?: string | number } = {}) {
   const toast = useToast();
+  const navigate = useNavigate();
   const [form, setForm] = useState<RequestForm>(makeInitialForm);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -101,7 +110,10 @@ export default function NPDRequestPage({ requestId }: { requestId?: string | num
   const formPayload = useMemo(() => ({ ...form, checklist: JSON.stringify(form.checklist) }), [form]);
   async function save(nextStatus: RequestStatus) {
     setBusy(true);
-    const payload = { ...formPayload, status: nextStatus, approvals };
+    // When submitting for approval and no chain exists yet, seed the default role-based chain.
+    const chain = (nextStatus !== "Draft" && approvals.length === 0) ? defaultApprovalChain() : approvals;
+    if (chain !== approvals) setApprovals(chain);
+    const payload = { ...formPayload, status: nextStatus, approvals: chain };
     try {
       const isEdit = Boolean(form.id);
       const response = await fetch(isEdit ? `${apiBase}/${form.id}` : apiBase, {
@@ -128,21 +140,6 @@ export default function NPDRequestPage({ requestId }: { requestId?: string | num
     } catch (error) {
       toast(`Could not save to backend: ${error instanceof Error ? error.message : "Check the API server."}`);
     } finally { setBusy(false); }
-  }
-  async function decide(decision: "Approved" | "Changes Required") {
-    const target = approvals.findIndex(a => a.status === "Pending");
-    const next = approvals.map((a, i) => i === target ? { ...a, status: decision === "Approved" ? "Approved" : "Changes Required", comment: form.approvalComment } : a);
-    setApprovals(next);
-    const nextStatus: RequestStatus = decision === "Approved" ? "Approved" : "Changes Required";
-    if (form.id) {
-      try {
-        const response = await fetch(`${apiBase}/${form.id}/approval`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: nextStatus, approvalComment: form.approvalComment, approvals: next }) });
-        if (!response.ok) throw new Error();
-        set("status", nextStatus); toast(decision === "Approved" ? "PED Manager approval recorded." : "Request returned for revision.");
-      } catch { toast("Approval changed locally, but the backend update failed. Check the API server."); }
-    } else {
-      set("status", nextStatus); toast("Decision updated in the form. Save the request to persist it.");
-    }
   }
   function newRecord() {
     setForm(makeInitialForm());
@@ -196,19 +193,19 @@ export default function NPDRequestPage({ requestId }: { requestId?: string | num
         </Card>
 
         <Card title="3. Approval workflow">
+          {/* Display-only: approvals are actioned by role holders on the Approvals & Release page. */}
           <div className="divide-y divide-[#edf1f5]">
-            {approvals.length === 0 && <div className="py-4 text-[11px] text-[#718096]">No approval steps yet. The approval chain is recorded against the request once it is saved and routed.</div>}
+            {approvals.length === 0 && <div className="py-4 text-[11px] text-[#718096]">No approval steps yet. The approval chain is created when you submit the request, then role holders act on it from Approvals &amp; Release.</div>}
             {approvals.map((a, i) => <div key={a.id} className="flex items-center gap-3 py-3.5 first:pt-0 last:pb-0">
               <div className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${a.status === "Approved" ? "bg-[#dff2e7] text-[#26734e]" : "bg-[#e7edf3] text-[#4c6b88]"}`}>{a.status === "Approved" ? <CheckCircle2 size={15} /> : i + 1}</div>
-              <div className="min-w-0 flex-1"><div className="text-[12px] font-bold text-[#243447]">{a.role}</div><div className="mt-0.5 text-[11px] text-[#718096]">{a.approver}</div></div>
+              <div className="min-w-0 flex-1"><div className="text-[12px] font-bold text-[#243447]">{a.role}</div><div className="mt-0.5 text-[11px] text-[#718096]">{a.approver && a.approver !== "—" ? a.approver : "Awaiting approver"}</div></div>
               <Badge tone={tone(a.status)}>{a.status}</Badge>
             </div>)}
           </div>
-          <div className="mt-3"><Field label="Approval comment"><textarea rows={3} className={inputClass} placeholder="Enter review comments or required changes" value={form.approvalComment} onChange={e => set("approvalComment", e.target.value)} /></Field></div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => void decide("Approved")} disabled={!approvals.some(a => a.status === "Pending")}>Approve</Button>
-            <button className="rounded-lg border border-[#dce4ec] bg-white px-3.5 py-2 text-[11px] font-bold text-[#b54747] hover:bg-rose-50 disabled:opacity-40" disabled={!approvals.some(a => a.status === "Pending")} onClick={() => void decide("Changes Required")}>Return / Reject</button>
-            <Button onClick={() => void save("Submitted")} disabled={busy}>{busy ? "Submitting…" : "Submit request"}</Button>
+          {form.approvalComment && <div className="mt-3 rounded-lg bg-[#f4f7fa] px-3 py-2 text-[11px] text-[#526274]"><b>Comment:</b> {form.approvalComment}</div>}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button onClick={() => void save("Submitted")} disabled={busy}>{busy ? "Submitting…" : "Submit for approval"}</Button>
+            {approvals.length > 0 && <button type="button" onClick={() => navigate("/approvals-and-release")} className="rounded-lg border border-[#dce4ec] bg-white px-3.5 py-2 text-[11px] font-bold text-[#527da4] hover:bg-blue-50">Go to Approvals &amp; Release →</button>}
           </div>
         </Card>
       </div>

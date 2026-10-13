@@ -6,6 +6,10 @@ import fs from "fs";
 import { fileURLToPath } from "url";
 import { pool } from "./db.js";
 import npdRequestsRouter from "./routes/npdRequests.js";
+import materialRequestsRouter from "./routes/materialRequests.js";
+import stylesRouter from "./routes/styles.js";
+import authRouter from "./routes/auth.js";
+import usersRouter from "./routes/users.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -35,8 +39,18 @@ app.use(cors());
 app.use(express.json());
 app.use("/uploads", express.static(uploadDir));
 
+// Authentication (login, current user) and admin user/role management.
+app.use("/api/auth", authRouter);
+app.use("/api/users", usersRouter);
+
 // NPD Request CRUD, approvals, and MySQL BLOB image attachments.
 app.use("/api/npd-requests", npdRequestsRouter);
+
+// Material Request CRUD + role-based approvals.
+app.use("/api/material-requests", materialRequestsRouter);
+
+// Style & Colourways: style records, colourway image library (BLOB).
+app.use("/api/styles", stylesRouter);
 
 const masters = {
   plm_ped_setup: { search: ['code', 'name', 'business_unit', 'additional_rules'], sort: ['id', 'code', 'name', 'business_unit', 'status', 'effective_from', 'created_at'], fields: ['code', 'name', 'business_unit', 'status', 'effective_from', 'additional_rules'] },

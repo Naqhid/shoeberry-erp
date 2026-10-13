@@ -2,6 +2,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { pool } from "../db.js";
+import { requireAuth } from "../auth.js";
 
 const router = Router();
 // Memory storage is intentional: uploaded image bytes are inserted directly into MySQL BLOB columns.
@@ -126,13 +127,23 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-router.patch("/:id/approval", async (req, res) => {
+router.patch("/:id/approval", requireAuth, async (req, res) => {
   try {
+    if (!req.user?.canApprove) return res.status(403).json({ error: "Your role is not permitted to approve requests." });
     const b = req.body || {};
+    // Stamp the acting approver onto the matching approval step (match by role name).
+    const incoming = parseJson(b.approvals, []);
+    const approvals = Array.isArray(incoming) ? incoming.map(step => {
+      if (step && step.role === req.user.roleName && (step.status === "Approved" || step.status === "Changes Required")) {
+        return { ...step, approver: req.user.employeeName, decidedBy: req.user.username, decidedAt: new Date().toISOString() };
+      }
+      return step;
+    }) : incoming;
+
     const [result] = await pool.execute(
       "UPDATE npd_requests SET status=?, approval_comment=?, approvals=? WHERE id=?",
       [b.status || "Pending Approval", b.approvalComment || "",
-       JSON.stringify(parseJson(b.approvals, [])), req.params.id]
+       JSON.stringify(approvals), req.params.id]
     );
     if (!result.affectedRows) return res.status(404).json({ error: "NPD request not found." });
     const [rows] = await pool.query("SELECT * FROM npd_requests WHERE id=?", [req.params.id]);

@@ -1,8 +1,159 @@
-import { useState } from "react";
-import { Activity, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Download, Filter, Plus, Search, TrendingUp } from "lucide-react";
-import { Badge, Button, Card, Field, Table } from "../components/PageUI";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Clock3, RefreshCw } from "lucide-react";
+import { Badge, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
-const sampleProjects=[{id:"FW-26041",npd:"NPD-2026-041",style:"Urban Runner",customer:"Northstar Sports",owner:"Priya S.",stage:"Proto 1",status:"In Progress",due:"14 Oct 2026",progress:48},{id:"FW-26042",npd:"NPD-2026-042",style:"Classic Court",customer:"Westbridge",owner:"Arun K.",stage:"Tech Pack",status:"Pending Approval",due:"12 Oct 2026",progress:75},{id:"FW-26043",npd:"NPD-2026-043",style:"Trail Flex",customer:"Northstar Sports",owner:"Meena R.",stage:"Material Development",status:"Overdue",due:"08 Oct 2026",progress:32},{id:"FW-26044",npd:"NPD-2026-044",style:"Everyday Loafer",customer:"EuroWalk",owner:"Rahul P.",stage:"Fit Sample",status:"On Track",due:"18 Oct 2026",progress:62}];
-const tone=(s:string):"green"|"amber"|"red"|"blue"|"gray"=>s==="Approved"||s==="Completed"||s==="On Track"?"green":s==="Overdue"||s==="Rejected"||s==="Failed"?"red":s==="Pending Approval"||s==="Pending"||s==="Not Started"?"amber":s==="In Progress"||s==="Under Evaluation"?"blue":"gray";
-export default function ApprovalsReleasePage(){const toast=useToast();const [filter,setFilter]=useState("");const [tab,setTab]=useState("All");const rows=sampleProjects.filter(p=>(!filter||Object.values(p).join(" ").toLowerCase().includes(filter.toLowerCase()))&&(tab==="All"||p.status===tab));
-return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-3">{[["Total records","40","Reference data"],["In progress","5","Active workflow"],["Awaiting action","2","Needs review"]].map(([a,b,c])=><div key={a} className="rounded-xl border border-[#dce4ec] bg-white p-4"><div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div></div>)}</div><Card title={"Approval queue"} action={<div className="flex gap-2"><Button onClick={()=>toast("Export prepared for download","success")}><Download size={13} className="mr-1 inline"/> Export</Button><Button variant="primary" onClick={()=>toast("New record form opened","info")}><Plus size={13} className="mr-1 inline"/> New record</Button></div>}><div className="mb-4 flex flex-wrap gap-2"><label className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-[#dce4ec] px-3 py-2"><Search size={14} className="text-[#718096]"/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search records..." className="w-full text-xs outline-none"/></label><Button onClick={()=>setTab(tab==="All"?"Active":"All")}><Filter size={13} className="mr-1 inline"/> {tab==="All"?"All records":"Active only"}</Button></div><Table headers={["Reference", "Style", "Approval stage", "Assigned to", "Submitted", "Status"]} rows={[["APR-091", "Urban Runner", "Design review", "Priya S.", "10 Oct 2026", "Approved"], ["APR-092", "Classic Court", "PED manager", "Arun K.", "10 Oct 2026", "Pending Approval"], ["APR-093", "Trail Flex", "Quality release", "QC team", "09 Oct 2026", "Changes Required"]].filter(r=>!filter||r.join(" ").toLowerCase().includes(filter.toLowerCase())).filter(r=>tab==="All"||!r.includes("Pending")).map((r,i)=>r.map((v,j)=>j===r.length-1?<Badge tone={tone(String(v))}>{String(v)}</Badge>:v))}/></Card><div className="grid gap-5 lg:grid-cols-2"><Card title="Workflow summary"><div className="space-y-3">{[["Completed",68,"green"],["In progress",22,"blue"],["Pending review",10,"amber"]].map(([label,val,col])=><div key={String(label)}><div className="mb-1.5 flex justify-between text-[11px]"><span>{label}</span><b>{val}%</b></div><div className="h-2 rounded-full bg-[#edf1f5]"><div className="h-2 rounded-full" style={{width:`${val}%`,background:col==="green"?"#27805b":col==="amber"?"#e6b86b":"#527da4"}}/></div></div>)}</div></Card><Card title="Recent activity"><div className="space-y-4">{["Updated by Priya S. · Today, 10:42","Review assigned to PED Manager · Today, 09:15","Record created by Arun K. · Yesterday"].map((v,i)=><div key={v} className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#527da4]"/><div className="text-xs text-[#52657a]">{v}<div className="mt-1 text-[10px] text-[#8a98a9]">{i===0?"Latest change":"Workflow activity"}</div></div></div>)}</div></Card></div></div>}
+import { authFetch, useAuth } from "../auth/AuthContext";
+import type { AuthUser } from "../auth/AuthContext";
+
+type Approval = { id?: number; role: string; approver?: string; status: string; comment?: string };
+type RequestRow = {
+  kind: "NPD" | "Material";
+  id: number;
+  requestCode: string;
+  title: string;
+  customer: string;
+  status: string;
+  approvals: Approval[];
+  updatedAt?: string;
+};
+
+const tone = (s: string): "green" | "amber" | "red" | "blue" | "gray" =>
+  s === "Approved" || s === "Completed" ? "green"
+  : s === "Rejected" || s === "Changes Required" || s === "Overdue" ? "red"
+  : s === "Pending Approval" || s === "Pending" || s === "Submitted" ? "amber"
+  : s === "In Progress" || s === "Draft" ? "blue" : "gray";
+
+const endpointFor = (kind: RequestRow["kind"]) => kind === "NPD" ? "/api/npd-requests" : "/api/material-requests";
+
+function canUserActOn(r: RequestRow, user: AuthUser | null) {
+  if (!user?.canApprove) return false;
+  const idx = r.approvals.findIndex(a => a.role === user.roleName);
+  if (idx < 0) return false;
+  const step = r.approvals[idx];
+  const priorPending = idx > 0 && r.approvals.slice(0, idx).some(a => a.status !== "Approved");
+  return step.status === "Pending" && !priorPending;
+}
+
+export default function ApprovalsReleasePage() {
+  const toast = useToast();
+  const { user } = useAuth();
+  const [rows, setRows] = useState<RequestRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [category, setCategory] = useState("All");
+  const [search, setSearch] = useState("");
+  const [comment, setComment] = useState<Record<string, string>>({});
+
+  const load = useCallback(() => {
+    setLoading(true);
+    Promise.all([
+      authFetch("/api/npd-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
+      authFetch("/api/material-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([npd, mat]) => {
+      const npdRows: RequestRow[] = (Array.isArray(npd) ? npd : []).map((r: any) => ({
+        kind: "NPD", id: r.id, requestCode: r.requestCode, title: r.customerStyle || r.customer || "—",
+        customer: r.customer || "—", status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
+      }));
+      const matRows: RequestRow[] = (Array.isArray(mat) ? mat : []).map((r: any) => ({
+        kind: "Material", id: r.id, requestCode: r.requestCode, title: r.materialName || "—",
+        customer: r.customer || r.supplier || "—", status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
+      }));
+      setRows([...npdRows, ...matRows]);
+    }).finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const filtered = useMemo(() => rows.filter(r =>
+    (category === "All" || r.kind === category) &&
+    (!search || [r.requestCode, r.title, r.customer, r.status].join(" ").toLowerCase().includes(search.toLowerCase()))
+  ), [rows, category, search]);
+
+  const stats = useMemo(() => ({
+    awaiting: rows.filter(r => ["Submitted", "Pending Approval"].includes(r.status)).length,
+    approved: rows.filter(r => r.status === "Approved").length,
+    mine: rows.filter(r => canUserActOn(r, user)).length,
+  }), [rows, user]);
+
+  function myStepInfo(r: RequestRow) {
+    const idx = r.approvals.findIndex(a => a.role === user?.roleName);
+    const step = idx >= 0 ? r.approvals[idx] : null;
+    const priorPending = idx > 0 && r.approvals.slice(0, idx).some(a => a.status !== "Approved");
+    const canAct = Boolean(user?.canApprove && step && step.status === "Pending" && !priorPending);
+    return { idx, step, canAct, priorPending };
+  }
+
+  async function decide(r: RequestRow, decision: "Approved" | "Changes Required") {
+    const { idx, canAct } = myStepInfo(r);
+    if (!canAct) { toast("You can't act on this step yet.", "error"); return; }
+    const key = `${r.kind}-${r.id}`;
+    const next = r.approvals.map((a, i) => i === idx
+      ? { ...a, status: decision, approver: user?.employeeName || a.approver, comment: comment[key] || "" }
+      : a);
+    const allApproved = next.every(a => a.status === "Approved");
+    const nextStatus = decision === "Changes Required" ? "Changes Required" : allApproved ? "Approved" : "Pending Approval";
+    try {
+      const res = await authFetch(`${endpointFor(r.kind)}/${r.id}/approval`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus, approvalComment: comment[key] || "", approvals: next }),
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Approval failed");
+      toast(decision === "Approved" ? `${user?.roleName} approval recorded.` : "Returned for revision.");
+      setComment(c => ({ ...c, [key]: "" }));
+      load();
+    } catch (e) { toast(e instanceof Error ? e.message : "Backend update failed.", "error"); }
+  }
+
+  return <div className="space-y-5">
+    <div className="grid gap-4 sm:grid-cols-3">
+      {[["Awaiting approval", stats.awaiting, "Across NPD & material"], ["Approved", stats.approved, "Completed workflows"], ["Needs your action", stats.mine, `As ${user?.roleName || "—"}`]].map(([a, b, c]) =>
+        <div key={String(a)} className="rounded-xl border border-[#dce4ec] bg-white p-4"><div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{loading ? "…" : b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div></div>)}
+    </div>
+
+    <Card title="Approval queue" action={<button onClick={load} className="rounded-lg border border-[#dce4ec] bg-white px-3 py-2 text-[11px] font-bold text-[#34465a] hover:bg-slate-50"><RefreshCw size={13} className="mr-1 inline" /> Refresh</button>}>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search request code, style, material or customer..." className="min-w-48 flex-1 rounded-lg border border-[#dce4ec] px-3 py-2 text-xs outline-none" />
+        <select value={category} onChange={e => setCategory(e.target.value)} className="rounded-lg border border-[#dce4ec] px-3 py-2 text-xs">
+          <option value="All">All categories</option>
+          <option value="NPD">NPD</option>
+          <option value="Material">Material</option>
+        </select>
+      </div>
+
+      {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading approvals…</div>
+      : filtered.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No requests found for this filter.</div>
+      : <div className="space-y-3">
+          {filtered.map(r => {
+            const { step, canAct, priorPending, idx } = myStepInfo(r);
+            const key = `${r.kind}-${r.id}`;
+            return <div key={key} className="rounded-xl border border-[#e1e8ef] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.kind === "NPD" ? "bg-[#e4edf6] text-[#173b5c]" : "bg-[#f3ebdc] text-[#8a5b0e]"}`}>{r.kind}</span>
+                    <b className="text-[13px] text-[#142b45]">{r.requestCode}</b>
+                  </div>
+                  <div className="mt-1 text-[12px] text-[#34465a]">{r.title} <span className="text-[#8795a5]">· {r.customer}</span></div>
+                </div>
+                <Badge tone={tone(r.status)}>{r.status}</Badge>
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {r.approvals.length === 0 ? <span className="text-[11px] text-[#8795a5]">No approval steps recorded yet.</span>
+                : r.approvals.map((a, i) => <span key={i} className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${a.status === "Approved" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : a.status === "Changes Required" ? "border-rose-200 bg-rose-50 text-rose-700" : "border-[#dce4ec] bg-[#f8fafc] text-[#526274]"}`}>
+                    {a.status === "Approved" ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
+                    <b>{a.role}</b>{a.approver && a.approver !== "—" ? ` · ${a.approver}` : ""} · {a.status}
+                  </span>)}
+              </div>
+
+              {idx >= 0 && (canAct ? <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <input value={comment[key] || ""} onChange={e => setComment(c => ({ ...c, [key]: e.target.value }))} placeholder="Approval comment (optional)" className="min-w-48 flex-1 rounded-lg border border-[#dce4ec] px-3 py-2 text-xs outline-none" />
+                  <button onClick={() => void decide(r, "Approved")} className="rounded-lg bg-[#142b45] px-4 py-2 text-[11px] font-bold text-white hover:bg-[#203e5d]">Approve</button>
+                  <button onClick={() => void decide(r, "Changes Required")} className="rounded-lg border border-[#dce4ec] bg-white px-4 py-2 text-[11px] font-bold text-[#b54747] hover:bg-rose-50">Return / Reject</button>
+                </div>
+                : <div className="mt-3 text-[11px] text-[#8795a5]">{step?.status !== "Pending" ? `You already recorded: ${step?.status}.` : priorPending ? "Waiting on an earlier approver." : ""}</div>)}
+            </div>;
+          })}
+        </div>}
+    </Card>
+  </div>;
+}
