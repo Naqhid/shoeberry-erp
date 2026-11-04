@@ -20,6 +20,7 @@ function shape(row) {
     supplier: row.supplier || "",
     customer: row.customer || "",
     colourReference: row.colour_reference || "",
+    quantity: row.quantity || "",
     targetDate: row.target_date ? new Date(row.target_date).toISOString().slice(0, 10) : "",
     priority: row.priority,
     description: row.description || "",
@@ -34,6 +35,31 @@ function shape(row) {
 router.get("/", async (req, res) => {
   try {
     const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 100);
+
+    // Server-side pagination when ?page= is supplied: returns { data, pagination }.
+    // Without ?page= the plain array is returned (used by Approvals & Release).
+    if (req.query.page !== undefined) {
+      const page = Math.max(Number(req.query.page) || 1, 1);
+      const offset = (page - 1) * limit;
+      const search = String(req.query.search || "").trim();
+      const params = [];
+      let where = "";
+      if (search) {
+        where = "WHERE request_code LIKE ? OR material_name LIKE ? OR material_type LIKE ? OR supplier LIKE ? OR status LIKE ?";
+        params.push(...Array(5).fill(`%${search}%`));
+      }
+      const [countRows] = await pool.query(`SELECT COUNT(*) AS total FROM material_requests ${where}`, params);
+      const total = Number(countRows[0]?.total || 0);
+      const [rows] = await pool.query(
+        `SELECT * FROM material_requests ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+        [...params, limit, offset]
+      );
+      return res.json({
+        data: rows.map(shape),
+        pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+      });
+    }
+
     const [rows] = await pool.query(`SELECT * FROM material_requests ORDER BY updated_at DESC, id DESC LIMIT ?`, [limit]);
     res.json(rows.map(shape));
   } catch (error) {
@@ -62,13 +88,13 @@ router.post("/", async (req, res) => {
     const [result] = await pool.execute(
       `INSERT INTO material_requests
        (request_code, material_name, material_type, supplier, customer, colour_reference,
-        target_date, priority, description, approval_comment, status, approvals)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        target_date, priority, description, approval_comment, status, approvals, quantity)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         b.requestCode, b.materialName, b.materialType, b.supplier || "", b.customer || "",
         b.colourReference || "", b.targetDate || null, b.priority || "Normal",
         b.description || "", b.approvalComment || "", b.status || "Draft",
-        JSON.stringify(parseJson(b.approvals, [])),
+        JSON.stringify(parseJson(b.approvals, [])), b.quantity || "",
       ]
     );
     const [rows] = await pool.query("SELECT * FROM material_requests WHERE id = ?", [result.insertId]);
@@ -87,12 +113,12 @@ router.put("/:id", async (req, res) => {
     const [result] = await pool.execute(
       `UPDATE material_requests SET request_code=?, material_name=?, material_type=?, supplier=?,
        customer=?, colour_reference=?, target_date=?, priority=?, description=?, approval_comment=?,
-       status=?, approvals=? WHERE id=?`,
+       status=?, approvals=?, quantity=? WHERE id=?`,
       [
         b.requestCode, b.materialName, b.materialType, b.supplier || "", b.customer || "",
         b.colourReference || "", b.targetDate || null, b.priority || "Normal",
         b.description || "", b.approvalComment || "", b.status || "Draft",
-        JSON.stringify(parseJson(b.approvals, [])), req.params.id,
+        JSON.stringify(parseJson(b.approvals, [])), b.quantity || "", req.params.id,
       ]
     );
     if (!result.affectedRows) {

@@ -4,13 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { CheckCircle2, ImagePlus, Paperclip, X, FileImage } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
-
-// Default approval chain. Roles must match plm_roles.role_name so approvers can act on their step.
-const defaultApprovalChain = (): Approval[] => [
-  { id: 1, role: "Design Manager", approver: "—", status: "Pending" },
-  { id: 2, role: "PED Manager", approver: "—", status: "Pending" },
-  { id: 3, role: "Commercial / Costing", approver: "—", status: "Pending" },
-];
+import { defaultApprovalChain } from "../approvalChain";
 
 type RequestStatus = "Draft" | "Pending Approval" | "Approved" | "Changes Required" | "Submitted";
 type RequestForm = {

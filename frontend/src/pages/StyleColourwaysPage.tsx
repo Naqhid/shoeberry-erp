@@ -157,7 +157,7 @@ export default function StyleColourwaysPage() {
             <Field label="Construction"><select className={inputClass} value={form.construction} onChange={e => set("construction", e.target.value)}><option value="">Select construction</option>{constructions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
             <div className="sm:col-span-2"><Field label="Style notes"><textarea rows={3} className={inputClass} value={form.styleNotes} onChange={e => set("styleNotes", e.target.value)} placeholder="Design, fit and customer-specific notes" /></Field></div>
           </div>
-          <div className="mt-4"><Button variant="primary" onClick={() => void saveStyle()} disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update style" : "Save style"}</Button></div>
+          <div className="mt-4"><Button variant="primary" type="submit" disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update style" : "Save style"}</Button></div>
         </form>
       </Card>
 

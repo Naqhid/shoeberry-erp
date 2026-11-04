@@ -8,6 +8,7 @@ import { pool } from "./db.js";
 import npdRequestsRouter from "./routes/npdRequests.js";
 import materialRequestsRouter from "./routes/materialRequests.js";
 import stylesRouter from "./routes/styles.js";
+import sampleMaterialsRouter from "./routes/sampleMaterials.js";
 import authRouter from "./routes/auth.js";
 import usersRouter from "./routes/users.js";
 
@@ -51,6 +52,9 @@ app.use("/api/material-requests", materialRequestsRouter);
 
 // Style & Colourways: style records, colourway image library (BLOB).
 app.use("/api/styles", stylesRouter);
+
+// Sample materials: material records with swatch image (BLOB).
+app.use("/api/sample-materials", sampleMaterialsRouter);
 
 const masters = {
   plm_ped_setup: { search: ['code', 'name', 'business_unit', 'additional_rules'], sort: ['id', 'code', 'name', 'business_unit', 'status', 'effective_from', 'created_at'], fields: ['code', 'name', 'business_unit', 'status', 'effective_from', 'additional_rules'] },

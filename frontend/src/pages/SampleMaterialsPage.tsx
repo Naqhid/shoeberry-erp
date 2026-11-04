@@ -1,8 +1,321 @@
-import { useState } from "react";
-import { Activity, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Download, Filter, Plus, Search, TrendingUp } from "lucide-react";
-import { Badge, Button, Card, Field, Table } from "../components/PageUI";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { ImagePlus, Plus, Save } from "lucide-react";
+import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
-const sampleProjects=[{id:"FW-26041",npd:"NPD-2026-041",style:"Urban Runner",customer:"Northstar Sports",owner:"Priya S.",stage:"Proto 1",status:"In Progress",due:"14 Oct 2026",progress:48},{id:"FW-26042",npd:"NPD-2026-042",style:"Classic Court",customer:"Westbridge",owner:"Arun K.",stage:"Tech Pack",status:"Pending Approval",due:"12 Oct 2026",progress:75},{id:"FW-26043",npd:"NPD-2026-043",style:"Trail Flex",customer:"Northstar Sports",owner:"Meena R.",stage:"Material Development",status:"Overdue",due:"08 Oct 2026",progress:32},{id:"FW-26044",npd:"NPD-2026-044",style:"Everyday Loafer",customer:"EuroWalk",owner:"Rahul P.",stage:"Fit Sample",status:"On Track",due:"18 Oct 2026",progress:62}];
-const tone=(s:string):"green"|"amber"|"red"|"blue"|"gray"=>s==="Approved"||s==="Completed"||s==="On Track"?"green":s==="Overdue"||s==="Rejected"||s==="Failed"?"red":s==="Pending Approval"||s==="Pending"||s==="Not Started"?"amber":s==="In Progress"||s==="Under Evaluation"?"blue":"gray";
-export default function SampleMaterialsPage(){const toast=useToast();const [filter,setFilter]=useState("");const [tab,setTab]=useState("All");const rows=sampleProjects.filter(p=>(!filter||Object.values(p).join(" ").toLowerCase().includes(filter.toLowerCase()))&&(tab==="All"||p.status===tab));
-return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-3">{[["Total records","40","Reference data"],["In progress","5","Active workflow"],["Awaiting action","2","Needs review"]].map(([a,b,c])=><div key={a} className="rounded-xl border border-[#dce4ec] bg-white p-4"><div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div></div>)}</div><Card title={"Material allocation"} action={<div className="flex gap-2"><Button onClick={()=>toast("Export prepared for download","success")}><Download size={13} className="mr-1 inline"/> Export</Button><Button variant="primary" onClick={()=>toast("New record form opened","info")}><Plus size={13} className="mr-1 inline"/> New record</Button></div>}><div className="mb-4 flex flex-wrap gap-2"><label className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-[#dce4ec] px-3 py-2"><Search size={14} className="text-[#718096]"/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search records..." className="w-full text-xs outline-none"/></label><Button onClick={()=>setTab(tab==="All"?"Active":"All")}><Filter size={13} className="mr-1 inline"/> {tab==="All"?"All records":"Active only"}</Button></div><Table headers={["Material code", "Material / component", "Supplier", "Category", "Required qty", "Status"]} rows={[["MAT-001", "Engineered mesh upper", "TexWeave Ltd", "Upper", "2.4 m", "Approved"], ["MAT-014", "EVA midsole compound", "FoamWorks", "Midsole", "2 pairs", "Under Evaluation"], ["MAT-028", "Rubber outsole", "SoleTech", "Outsole", "2 pairs", "Pending"]].filter(r=>!filter||r.join(" ").toLowerCase().includes(filter.toLowerCase())).filter(r=>tab==="All"||!r.includes("Pending")).map((r,i)=>r.map((v,j)=>j===r.length-1?<Badge tone={tone(String(v))}>{String(v)}</Badge>:v))}/></Card><div className="grid gap-5 lg:grid-cols-2"><Card title="Workflow summary"><div className="space-y-3">{[["Completed",68,"green"],["In progress",22,"blue"],["Pending review",10,"amber"]].map(([label,val,col])=><div key={String(label)}><div className="mb-1.5 flex justify-between text-[11px]"><span>{label}</span><b>{val}%</b></div><div className="h-2 rounded-full bg-[#edf1f5]"><div className="h-2 rounded-full" style={{width:`${val}%`,background:col==="green"?"#27805b":col==="amber"?"#e6b86b":"#527da4"}}/></div></div>)}</div></Card><Card title="Recent activity"><div className="space-y-4">{["Updated by Priya S. · Today, 10:42","Review assigned to PED Manager · Today, 09:15","Record created by Arun K. · Yesterday"].map((v,i)=><div key={v} className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#527da4]"/><div className="text-xs text-[#52657a]">{v}<div className="mt-1 text-[10px] text-[#8a98a9]">{i===0?"Latest change":"Workflow activity"}</div></div></div>)}</div></Card></div></div>}
+import { defaultApprovalChain } from "../approvalChain";
+import type { ApprovalStep } from "../approvalChain";
+
+type Tab = "Materials" | "Colour & Swatches" | "Requests";
+type Tone = "green" | "amber" | "red" | "blue" | "gray";
+type Material = {
+  id: number; materialCode: string; description: string; category: string; uom: string; supplier: string;
+  sampleRequirement: string; notes: string; status: string; url?: string | null;
+};
+type MaterialForm = Omit<Material, "id" | "url"> & { id: number | null };
+type MaterialRequest = {
+  id: number; requestCode: string; materialName: string; supplier: string; quantity: string; status: string; approvals: ApprovalStep[];
+};
+
+const TABS: Tab[] = ["Materials", "Colour & Swatches", "Requests"];
+// No master table exists for material category, so this list is fixed (as in the mockup).
+const CATEGORIES = ["Leather", "Textile", "Synthetic", "Sole component", "Accessory"];
+const STATUSES = ["Pending", "Under Evaluation", "Approved", "Rejected"];
+const PRIORITIES = ["Normal", "High", "Critical"];
+const PAGE_SIZES = [5, 10, 20, 30, 50];
+
+const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
+const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
+const TONE_CLASS: Record<Tone, string> = {
+  green: "bg-emerald-50 text-emerald-700", amber: "bg-amber-50 text-amber-700", red: "bg-rose-50 text-rose-700",
+  blue: "bg-blue-50 text-blue-700", gray: "bg-slate-100 text-slate-600",
+};
+const toneOf = (s: string): Tone =>
+  s === "Approved" ? "green"
+  : s === "Rejected" || s === "Changes Required" ? "red"
+  : s === "Pending" || s === "Submitted" || s === "Pending Approval" ? "amber"
+  : s === "Under Evaluation" || s === "In Progress" || s === "Draft" ? "blue" : "gray";
+
+const genCode = (prefix: string) => `${prefix}-${String(Date.now()).slice(-5)}`;
+const makeForm = (): MaterialForm => ({
+  id: null, materialCode: genCode("MAT"), description: "", category: "", uom: "", supplier: "",
+  sampleRequirement: "", notes: "", status: "Pending",
+});
+const emptyRequest = { materialId: "", quantity: "", targetDate: "", priority: "Normal" };
+const rowsOf = <T,>(d: unknown): T[] =>
+  Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? ((d as { data: T[] }).data) : [];
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
+}
+
+function StatusSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return <select value={value} onChange={e => onChange(e.target.value)} aria-label="Change status"
+    className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${TONE_CLASS[toneOf(value)]}`}>
+    {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+  </select>;
+}
+
+type PagerProps = { page: number; pageSize: number; total: number; count: number; totalPages: number; onPage: (p: number) => void; onPageSize: (n: number) => void };
+function Pager({ page, pageSize, total, count, totalPages, onPage, onPageSize }: PagerProps) {
+  if (total <= 5 && pageSize === 5) return null; // nothing to paginate yet
+  return <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+    <p className="text-[11px] text-[#718096]">Showing {count ? (page - 1) * pageSize + 1 : 0}–{(page - 1) * pageSize + count} of {total}</p>
+    <div className="flex items-center gap-2">
+      <label className="flex items-center gap-1.5 text-[11px] text-[#718096]">Rows
+        <select value={pageSize} onChange={e => onPageSize(Number(e.target.value))} className="rounded-lg border border-[#dce4ec] px-2 py-1.5 text-[11px] outline-none">
+          {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] disabled:opacity-40">Prev</button>
+      <span className="text-[11px] text-[#718096]">Page {page} of {totalPages}</span>
+      <button type="button" disabled={page >= totalPages} onClick={() => onPage(page + 1)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] disabled:opacity-40">Next</button>
+    </div>
+  </div>;
+}
+
+export default function SampleMaterialsPage() {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<Tab>("Materials");
+
+  // Materials form
+  const [form, setForm] = useState<MaterialForm>(makeForm);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uoms, setUoms] = useState<string[]>([]);
+  const [suppliers, setSuppliers] = useState<string[]>([]);
+
+  // Colour & Swatches list (server-side paginated)
+  const [materials, setMaterials] = useState<Material[]>([]);
+  const [mLoading, setMLoading] = useState(true);
+  const [mPage, setMPage] = useState(1);
+  const [mPageSize, setMPageSize] = useState(5);
+  const [mTotalPages, setMTotalPages] = useState(1);
+  const [mTotal, setMTotal] = useState(0);
+
+  // Requests list (server-side paginated)
+  const [requests, setRequests] = useState<MaterialRequest[]>([]);
+  const [rLoading, setRLoading] = useState(true);
+  const [rPage, setRPage] = useState(1);
+  const [rPageSize, setRPageSize] = useState(5);
+  const [rTotalPages, setRTotalPages] = useState(1);
+  const [rTotal, setRTotal] = useState(0);
+  const [showReqForm, setShowReqForm] = useState(false);
+  const [reqForm, setReqForm] = useState(emptyRequest);
+  const [reqBusy, setReqBusy] = useState(false);
+  const [allMaterials, setAllMaterials] = useState<Material[]>([]);
+
+  const set = <K extends keyof MaterialForm>(key: K, value: MaterialForm[K]) => setForm(old => ({ ...old, [key]: value }));
+
+  // UOM and supplier suggestions come from master data.
+  useEffect(() => {
+    const names = (endpoint: string, pick: (r: Record<string, unknown>) => string, apply: (v: string[]) => void) =>
+      fetch(`/api/masters/${endpoint}?page=1&limit=100`).then(r => (r.ok ? r.json() : Promise.reject()))
+        .then(d => apply(rowsOf<Record<string, unknown>>(d).map(pick).filter(Boolean)))
+        .catch(() => apply([]));
+    void names("plm_uom_master", r => String(r.description ?? r.code ?? ""), setUoms);
+    void names("plm_supplier_master", r => String(r.name ?? r.code ?? ""), setSuppliers);
+  }, []);
+
+  const loadMaterials = useCallback(() => {
+    setMLoading(true);
+    fetch(`/api/sample-materials?page=${mPage}&limit=${mPageSize}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load materials (${r.status})`))))
+      .then(d => { setMaterials(rowsOf<Material>(d)); setMTotalPages(d.pagination?.totalPages || 1); setMTotal(d.pagination?.total ?? 0); })
+      .catch((e: Error) => { setMaterials([]); setMTotalPages(1); setMTotal(0); toast(e.message, "error"); })
+      .finally(() => setMLoading(false));
+  }, [mPage, mPageSize, toast]);
+
+  const loadRequests = useCallback(() => {
+    setRLoading(true);
+    fetch(`/api/material-requests?page=${rPage}&limit=${rPageSize}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load requests (${r.status})`))))
+      .then(d => { setRequests(rowsOf<MaterialRequest>(d)); setRTotalPages(d.pagination?.totalPages || 1); setRTotal(d.pagination?.total ?? 0); })
+      .catch((e: Error) => { setRequests([]); setRTotalPages(1); setRTotal(0); toast(e.message, "error"); })
+      .finally(() => setRLoading(false));
+  }, [rPage, rPageSize, toast]);
+
+  useEffect(() => { loadMaterials(); }, [loadMaterials]);
+  useEffect(() => { loadRequests(); }, [loadRequests]);
+
+  function newMaterial() {
+    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+    setForm(makeForm()); setImageFile(null); setPreview(null); setTab("Materials");
+  }
+
+  function openMaterial(m: Material) {
+    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+    setForm({ id: m.id, materialCode: m.materialCode, description: m.description, category: m.category, uom: m.uom, supplier: m.supplier, sampleRequirement: m.sampleRequirement, notes: m.notes, status: m.status });
+    setImageFile(null); setPreview(m.url || null); setTab("Materials");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function pickFile(file: File | undefined) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { toast("Only image files can be attached.", "error"); return; }
+    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+    setPreview(URL.createObjectURL(file));
+    setImageFile(file);
+  }
+
+  async function saveMaterial(e?: FormEvent) {
+    e?.preventDefault();
+    setBusy(true);
+    try {
+      const isEdit = Boolean(form.id);
+      const data = new FormData();
+      (["materialCode", "description", "category", "uom", "supplier", "sampleRequirement", "notes", "status"] as const).forEach(k => data.append(k, form[k]));
+      if (imageFile) data.append("image", imageFile);
+      const r = await fetch(isEdit ? `/api/sample-materials/${form.id}` : "/api/sample-materials", { method: isEdit ? "PUT" : "POST", body: data });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
+      const saved: Material = await r.json();
+      setForm(f => ({ ...f, id: saved.id, status: saved.status }));
+      if (saved.url) { if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview); setPreview(saved.url); }
+      setImageFile(null);
+      toast(isEdit ? "Material updated." : "Material saved.");
+      loadMaterials();
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not save material.", "error"); }
+    finally { setBusy(false); }
+  }
+
+  async function changeStatus(m: Material, status: string) {
+    try {
+      const r = await fetch(`/api/sample-materials/${m.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Status update failed");
+      setMaterials(old => old.map(x => (x.id === m.id ? { ...x, status } : x)));
+      if (form.id === m.id) set("status", status);
+      toast(`${m.materialCode} marked ${status}.`);
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not update status.", "error"); }
+  }
+
+  function toggleRequestForm() {
+    const next = !showReqForm;
+    setShowReqForm(next);
+    if (next) {
+      fetch("/api/sample-materials?page=1&limit=100").then(r => (r.ok ? r.json() : Promise.reject()))
+        .then(d => setAllMaterials(rowsOf<Material>(d))).catch(() => setAllMaterials([]));
+    }
+  }
+
+  async function submitRequest(e: FormEvent) {
+    e.preventDefault();
+    const m = allMaterials.find(x => String(x.id) === reqForm.materialId);
+    if (!m) { toast("Select a material for the request.", "error"); return; }
+    setReqBusy(true);
+    try {
+      const r = await fetch("/api/material-requests", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestCode: genCode("MR"), materialName: m.description, materialType: m.category || "Material", supplier: m.supplier,
+          quantity: reqForm.quantity, targetDate: reqForm.targetDate, priority: reqForm.priority, description: m.notes,
+          status: "Submitted", approvals: defaultApprovalChain(),
+        }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Request failed (${r.status})`);
+      toast("Material request submitted for approval.");
+      setShowReqForm(false); setReqForm(emptyRequest);
+      if (rPage === 1) loadRequests(); else setRPage(1);
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not create request.", "error"); }
+    finally { setReqBusy(false); }
+  }
+
+  return <div className="space-y-5 text-[#243447]">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="text-[11px] text-[#718096]">Material: <span className="font-semibold text-[#527da4]">{form.materialCode}</span>
+        {form.id ? <> · <Badge tone={toneOf(form.status)}>{form.status}</Badge></> : <span className="ml-1 text-[#8795a5]">(unsaved)</span>}</div>
+      <Button variant="primary" onClick={newMaterial}>＋ New Sample Materials</Button>
+    </div>
+
+    <Card title="Sample material development">
+      <div className="mb-4 flex flex-wrap gap-2">
+        {TABS.map(t => <button key={t} type="button" onClick={() => setTab(t)}
+          className={`rounded-lg border px-3.5 py-2 text-[12px] font-semibold transition ${tab === t ? "border-[#142b45] bg-[#142b45] text-white" : "border-[#dce4ec] bg-white text-[#34465a] hover:bg-[#f8fafc]"}`}>{t}</button>)}
+      </div>
+
+      {tab === "Materials" && <form onSubmit={e => void saveMaterial(e)} className="space-y-4">
+        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+          <Field label="Material / component code"><input className={inputClass} value={form.materialCode} onChange={e => set("materialCode", e.target.value)} required /></Field>
+          <Field label="Material description"><input className={inputClass} value={form.description} onChange={e => set("description", e.target.value)} placeholder="e.g. Engineered mesh upper fabric" required /></Field>
+          <Field label="Material category"><select className={inputClass} value={form.category} onChange={e => set("category", e.target.value)} required><option value="">Select category</option>{CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>
+          <Field label="UOM"><select className={inputClass} value={form.uom} onChange={e => set("uom", e.target.value)}><option value="">{uoms.length ? "Select UOM" : "No UOM in master data"}</option>{uoms.map(u => <option key={u}>{u}</option>)}</select></Field>
+          <Field label="Supplier / source">
+            <input className={inputClass} list="supplier-options" value={form.supplier} onChange={e => set("supplier", e.target.value)} placeholder="Supplier name or code" />
+            <datalist id="supplier-options">{suppliers.map(s => <option key={s} value={s} />)}</datalist>
+          </Field>
+          <Field label="Sample requirement"><input className={inputClass} value={form.sampleRequirement} onChange={e => set("sampleRequirement", e.target.value)} placeholder="e.g. 5 metres" /></Field>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex min-h-[170px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c6d2de] bg-[#f8fafc] p-3 text-center">
+            {preview ? <img src={preview} alt="Material swatch" className="h-[120px] w-full object-contain" /> : <ImagePlus size={38} className="text-[#9db0c3]" />}
+            <div className="mt-2 text-[12px] font-bold text-[#344d65]">Actual material swatch</div>
+            <div className="text-[10px] text-[#718096]">{preview ? (imageFile ? "New image — save to store it" : "Stored image") : "No image attached yet"}</div>
+          </div>
+        </div>
+
+        <Field label="Development status / notes"><textarea rows={3} className={inputClass} value={form.notes} onChange={e => set("notes", e.target.value)} placeholder="Requested, under evaluation, lab dip pending, approved or rejected" /></Field>
+
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => { pickFile(e.target.files?.[0]); e.target.value = ""; }} />
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => fileRef.current?.click()}><ImagePlus size={14} className="mr-1.5 inline" />Attach material image</Button>
+          <Button variant="primary" type="submit" disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update material" : "Save material"}</Button>
+        </div>
+      </form>}
+
+      {tab === "Colour & Swatches" && <div>
+        {mLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading materials…</div>
+        : materials.length === 0 ? <div className="py-6 text-xs text-[#718096]">No materials saved yet. Add one in the Materials tab.</div>
+        : materials.map(m => <div key={m.id} className="flex items-center gap-3 border-b border-[#edf1f5] py-3 last:border-0">
+            {m.url && <img src={m.url} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-bold text-[#243447]">{m.description}</div>
+              <div className="mt-0.5 truncate text-[11px] text-[#718096]">{m.materialCode} · {m.supplier || "No supplier"}</div>
+            </div>
+            <button type="button" onClick={() => openMaterial(m)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
+            <StatusSelect value={m.status} onChange={s => void changeStatus(m, s)} />
+          </div>)}
+        <Pager page={mPage} pageSize={mPageSize} total={mTotal} count={materials.length} totalPages={mTotalPages} onPage={setMPage} onPageSize={n => { setMPageSize(n); setMPage(1); }} />
+      </div>}
+
+      {tab === "Requests" && <div>
+        {rLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading requests…</div>
+        : requests.length === 0 ? <div className="py-6 text-xs text-[#718096]">No material requests yet.</div>
+        : requests.map(r => {
+            const approved = r.approvals.filter(a => a.status === "Approved").length;
+            return <div key={r.id} className="flex items-center gap-3 border-b border-[#edf1f5] py-3 last:border-0">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12px] font-bold text-[#243447]">{r.requestCode} · {r.materialName}</div>
+                <div className="mt-0.5 text-[11px] text-[#718096]">{r.quantity || "—"} · {r.approvals.length ? `${approved} of ${r.approvals.length} approved` : "Not yet submitted"}</div>
+              </div>
+              <Badge tone={toneOf(r.status)}>{r.status}</Badge>
+            </div>;
+          })}
+        <Pager page={rPage} pageSize={rPageSize} total={rTotal} count={requests.length} totalPages={rTotalPages} onPage={setRPage} onPageSize={n => { setRPageSize(n); setRPage(1); }} />
+
+        {showReqForm && <form onSubmit={e => void submitRequest(e)} className="mt-4 rounded-xl border border-[#dce4ec] p-4">
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+            <Field label="Material"><select className={inputClass} value={reqForm.materialId} onChange={e => setReqForm(p => ({ ...p, materialId: e.target.value }))} required>
+              <option value="">{allMaterials.length ? "Select saved material" : "Save a material first (Materials tab)"}</option>
+              {allMaterials.map(m => <option key={m.id} value={m.id}>{m.materialCode} · {m.description}</option>)}</select></Field>
+            <Field label="Required quantity"><input className={inputClass} value={reqForm.quantity} onChange={e => setReqForm(p => ({ ...p, quantity: e.target.value }))} placeholder="e.g. 5 metres" required /></Field>
+            <Field label="Target date"><input type="date" className={inputClass} value={reqForm.targetDate} onChange={e => setReqForm(p => ({ ...p, targetDate: e.target.value }))} /></Field>
+            <Field label="Priority"><select className={inputClass} value={reqForm.priority} onChange={e => setReqForm(p => ({ ...p, priority: e.target.value }))}>{PRIORITIES.map(p => <option key={p}>{p}</option>)}</select></Field>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button variant="primary" type="submit" disabled={reqBusy || !allMaterials.length}>{reqBusy ? "Submitting…" : "Submit for approval"}</Button>
+            <Button onClick={() => { setShowReqForm(false); setReqForm(emptyRequest); }}>Cancel</Button>
+          </div>
+        </form>}
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button variant="primary" onClick={toggleRequestForm}><Plus size={14} className="mr-1 inline" /> Create material request</Button>
+          <Button onClick={() => navigate("/approvals-and-release")}>Go to Approvals &amp; Release →</Button>
+        </div>
+      </div>}
+    </Card>
+  </div>;
+}
