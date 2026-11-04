@@ -7,7 +7,7 @@ import type { AuthUser } from "../auth/AuthContext";
 
 type Approval = { id?: number; role: string; approver?: string; status: string; comment?: string };
 type RequestRow = {
-  kind: "NPD" | "Material" | "Tech Spec";
+  kind: "NPD" | "Material" | "Tech Spec" | "Tech Pack";
   id: number;
   requestCode: string;
   title: string;
@@ -18,13 +18,13 @@ type RequestRow = {
 };
 
 const tone = (s: string): "green" | "amber" | "red" | "blue" | "gray" =>
-  s === "Approved" || s === "Completed" ? "green"
+  s === "Approved" || s === "Released" || s === "Completed" ? "green"
   : s === "Rejected" || s === "Changes Required" || s === "Overdue" ? "red"
   : s === "Pending Approval" || s === "Pending" || s === "Submitted" ? "amber"
   : s === "In Progress" || s === "Draft" ? "blue" : "gray";
 
 const endpointFor = (kind: RequestRow["kind"]) =>
-  kind === "NPD" ? "/api/npd-requests" : kind === "Material" ? "/api/material-requests" : "/api/tech-specifications";
+  kind === "NPD" ? "/api/npd-requests" : kind === "Material" ? "/api/material-requests" : kind === "Tech Spec" ? "/api/tech-specifications" : "/api/tech-packs";
 
 function canUserActOn(r: RequestRow, user: AuthUser | null) {
   if (!user?.canApprove) return false;
@@ -50,7 +50,8 @@ export default function ApprovalsReleasePage() {
       authFetch("/api/npd-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
       authFetch("/api/material-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
       authFetch("/api/tech-specifications?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
-    ]).then(([npd, mat, spec]) => {
+      authFetch("/api/tech-packs?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([npd, mat, spec, pack]) => {
       const npdRows: RequestRow[] = (Array.isArray(npd) ? npd : []).map((r: any) => ({
         kind: "NPD", id: r.id, requestCode: r.requestCode, title: r.customerStyle || r.customer || "—",
         customer: r.customer || "—", status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
@@ -64,7 +65,11 @@ export default function ApprovalsReleasePage() {
         kind: "Tech Spec", id: r.id, requestCode: `${r.styleNumber}-R${String(r.revision).padStart(2, "0")}`, title: r.styleName || "—",
         customer: `Revision ${String(r.revision).padStart(2, "0")}`, status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
       }));
-      setRows([...npdRows, ...matRows, ...specRows]);
+      const packRows: RequestRow[] = (Array.isArray(pack) ? pack : []).filter((r: any) => r.status !== "Draft").map((r: any) => ({
+        kind: "Tech Pack", id: r.id, requestCode: `${r.styleNumber}-TP${String(r.revision).padStart(2, "0")}`, title: r.styleName || "—",
+        customer: `Revision ${String(r.revision).padStart(2, "0")}`, status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
+      }));
+      setRows([...npdRows, ...matRows, ...specRows, ...packRows]);
     }).finally(() => setLoading(false));
   }, []);
 
@@ -77,7 +82,7 @@ export default function ApprovalsReleasePage() {
 
   const stats = useMemo(() => ({
     awaiting: rows.filter(r => ["Submitted", "Pending Approval"].includes(r.status)).length,
-    approved: rows.filter(r => r.status === "Approved").length,
+    approved: rows.filter(r => r.status === "Approved" || r.status === "Released").length,
     mine: rows.filter(r => canUserActOn(r, user)).length,
   }), [rows, user]);
 
@@ -124,6 +129,7 @@ export default function ApprovalsReleasePage() {
           <option value="NPD">NPD</option>
           <option value="Material">Material</option>
           <option value="Tech Spec">Tech Specification</option>
+          <option value="Tech Pack">Tech Pack</option>
         </select>
       </div>
 
@@ -137,7 +143,7 @@ export default function ApprovalsReleasePage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.kind === "NPD" ? "bg-[#e4edf6] text-[#173b5c]" : r.kind === "Material" ? "bg-[#f3ebdc] text-[#8a5b0e]" : "bg-[#e3f1ea] text-[#24734e]"}`}>{r.kind}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.kind === "NPD" ? "bg-[#e4edf6] text-[#173b5c]" : r.kind === "Material" ? "bg-[#f3ebdc] text-[#8a5b0e]" : r.kind === "Tech Spec" ? "bg-[#e3f1ea] text-[#24734e]" : "bg-[#eee8f7] text-[#5b3f8f]"}`}>{r.kind}</span>
                     <b className="text-[13px] text-[#142b45]">{r.requestCode}</b>
                   </div>
                   <div className="mt-1 text-[12px] text-[#34465a]">{r.title} <span className="text-[#8795a5]">· {r.customer}</span></div>
