@@ -9,6 +9,8 @@ import npdRequestsRouter from "./routes/npdRequests.js";
 import materialRequestsRouter from "./routes/materialRequests.js";
 import stylesRouter from "./routes/styles.js";
 import sampleMaterialsRouter from "./routes/sampleMaterials.js";
+import samplePlanningRouter from "./routes/samplePlanning.js";
+import techSpecificationsRouter from "./routes/techSpecifications.js";
 import authRouter from "./routes/auth.js";
 import usersRouter from "./routes/users.js";
 
@@ -55,6 +57,12 @@ app.use("/api/styles", stylesRouter);
 
 // Sample materials: material records with swatch image (BLOB).
 app.use("/api/sample-materials", sampleMaterialsRouter);
+
+// Sample planning: plans per NPD request + style with ordered activities.
+app.use("/api/sample-planning", samplePlanningRouter);
+
+// Tech specifications: versioned per style, locked once submitted, approved via Approvals & Release.
+app.use("/api/tech-specifications", techSpecificationsRouter);
 
 const masters = {
   plm_ped_setup: { search: ['code', 'name', 'business_unit', 'additional_rules'], sort: ['id', 'code', 'name', 'business_unit', 'status', 'effective_from', 'created_at'], fields: ['code', 'name', 'business_unit', 'status', 'effective_from', 'additional_rules'] },

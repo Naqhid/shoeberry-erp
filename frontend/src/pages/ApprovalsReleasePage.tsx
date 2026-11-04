@@ -7,7 +7,7 @@ import type { AuthUser } from "../auth/AuthContext";
 
 type Approval = { id?: number; role: string; approver?: string; status: string; comment?: string };
 type RequestRow = {
-  kind: "NPD" | "Material";
+  kind: "NPD" | "Material" | "Tech Spec";
   id: number;
   requestCode: string;
   title: string;
@@ -23,7 +23,8 @@ const tone = (s: string): "green" | "amber" | "red" | "blue" | "gray" =>
   : s === "Pending Approval" || s === "Pending" || s === "Submitted" ? "amber"
   : s === "In Progress" || s === "Draft" ? "blue" : "gray";
 
-const endpointFor = (kind: RequestRow["kind"]) => kind === "NPD" ? "/api/npd-requests" : "/api/material-requests";
+const endpointFor = (kind: RequestRow["kind"]) =>
+  kind === "NPD" ? "/api/npd-requests" : kind === "Material" ? "/api/material-requests" : "/api/tech-specifications";
 
 function canUserActOn(r: RequestRow, user: AuthUser | null) {
   if (!user?.canApprove) return false;
@@ -48,7 +49,8 @@ export default function ApprovalsReleasePage() {
     Promise.all([
       authFetch("/api/npd-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
       authFetch("/api/material-requests?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
-    ]).then(([npd, mat]) => {
+      authFetch("/api/tech-specifications?limit=100").then(r => r.ok ? r.json() : []).catch(() => []),
+    ]).then(([npd, mat, spec]) => {
       const npdRows: RequestRow[] = (Array.isArray(npd) ? npd : []).map((r: any) => ({
         kind: "NPD", id: r.id, requestCode: r.requestCode, title: r.customerStyle || r.customer || "—",
         customer: r.customer || "—", status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
@@ -57,7 +59,12 @@ export default function ApprovalsReleasePage() {
         kind: "Material", id: r.id, requestCode: r.requestCode, title: r.materialName || "—",
         customer: r.customer || r.supplier || "—", status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
       }));
-      setRows([...npdRows, ...matRows]);
+      // Drafts have no approval chain yet, so only submitted tech spec revisions are queued.
+      const specRows: RequestRow[] = (Array.isArray(spec) ? spec : []).filter((r: any) => r.status !== "Draft").map((r: any) => ({
+        kind: "Tech Spec", id: r.id, requestCode: `${r.styleNumber}-R${String(r.revision).padStart(2, "0")}`, title: r.styleName || "—",
+        customer: `Revision ${String(r.revision).padStart(2, "0")}`, status: r.status, approvals: Array.isArray(r.approvals) ? r.approvals : [], updatedAt: r.updatedAt,
+      }));
+      setRows([...npdRows, ...matRows, ...specRows]);
     }).finally(() => setLoading(false));
   }, []);
 
@@ -105,7 +112,7 @@ export default function ApprovalsReleasePage() {
 
   return <div className="space-y-5">
     <div className="grid gap-4 sm:grid-cols-3">
-      {[["Awaiting approval", stats.awaiting, "Across NPD & material"], ["Approved", stats.approved, "Completed workflows"], ["Needs your action", stats.mine, `As ${user?.roleName || "—"}`]].map(([a, b, c]) =>
+      {[["Awaiting approval", stats.awaiting, "Across all categories"], ["Approved", stats.approved, "Completed workflows"], ["Needs your action", stats.mine, `As ${user?.roleName || "—"}`]].map(([a, b, c]) =>
         <div key={String(a)} className="rounded-xl border border-[#dce4ec] bg-white p-4"><div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{loading ? "…" : b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div></div>)}
     </div>
 
@@ -116,6 +123,7 @@ export default function ApprovalsReleasePage() {
           <option value="All">All categories</option>
           <option value="NPD">NPD</option>
           <option value="Material">Material</option>
+          <option value="Tech Spec">Tech Specification</option>
         </select>
       </div>
 
@@ -129,7 +137,7 @@ export default function ApprovalsReleasePage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.kind === "NPD" ? "bg-[#e4edf6] text-[#173b5c]" : "bg-[#f3ebdc] text-[#8a5b0e]"}`}>{r.kind}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.kind === "NPD" ? "bg-[#e4edf6] text-[#173b5c]" : r.kind === "Material" ? "bg-[#f3ebdc] text-[#8a5b0e]" : "bg-[#e3f1ea] text-[#24734e]"}`}>{r.kind}</span>
                     <b className="text-[13px] text-[#142b45]">{r.requestCode}</b>
                   </div>
                   <div className="mt-1 text-[12px] text-[#34465a]">{r.title} <span className="text-[#8795a5]">· {r.customer}</span></div>
