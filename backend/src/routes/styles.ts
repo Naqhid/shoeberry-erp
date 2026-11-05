@@ -150,6 +150,35 @@ router.delete("/:id", async (req, res) => {
   }
 });
 
+// Flat list of every colourway across all styles — used by Sample Materials to
+// source colour references and swatches. Returns [{ id, styleId, styleNumber,
+// styleName, colourwayCode, colourwayName, colourReference, status, url }].
+router.get("/colourways/all", async (_req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT c.id, c.style_id, c.colourway_code, c.colourway_name, c.colour_reference, c.status,
+              OCTET_LENGTH(c.image_data) AS image_data_len,
+              s.style_number, s.style_name
+       FROM style_colourways c JOIN styles s ON s.id = c.style_id
+       ORDER BY s.style_number, c.id`
+    );
+    res.json((rows as any[]).map(r => ({
+      id: r.id,
+      styleId: r.style_id,
+      styleNumber: r.style_number,
+      styleName: r.style_name,
+      colourwayCode: r.colourway_code,
+      colourwayName: r.colourway_name,
+      colourReference: r.colour_reference || "",
+      status: r.status,
+      url: r.image_data_len ? `/api/styles/${r.style_id}/colourways/${r.id}/image` : null,
+    })));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not fetch colourways." });
+  }
+});
+
 // ---- Colourways (image library) ----
 router.post("/:id/colourways", upload.single("image"), async (req, res) => {
   try {

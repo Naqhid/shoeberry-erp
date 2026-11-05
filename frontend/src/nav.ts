@@ -2,7 +2,7 @@
 
 export const groups = [
  { label: "OVERVIEW", items: ["Dashboard", "NPD Tracker"] },
- { label: "PRODUCT DEVELOPMENT", items: ["NPD Request", "Style & Colourways", "Sample Materials", "Sample Planning", "Tech Specification", "BOM / BOT", "Tech Pack"] },
+ { label: "PRODUCT DEVELOPMENT", items: ["NPD Request", "Style & Colourways", "Sample Materials", "Sample Planning", "Tech Specification", "BOM", "BOT", "Tech Pack"] },
  { label: "EXECUTION & RELEASE", items: ["Sample Production", "Testing & QC", "Customer Feedback", "Approvals & Release"] },
  { label: "ADMINISTRATION", items: ["Master Data", "Reports & Analytics"] },
 ] as const;

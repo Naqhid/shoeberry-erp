@@ -16,7 +16,7 @@ type Spec = {
   checklist: Record<string, boolean>; engineeringNotes: string; status: string; approvalComment: string;
   approvals: ApprovalStep[]; updatedAt?: string;
 };
-type SpecForm = Omit<Spec, "id" | "styleNumber" | "styleName" | "updatedAt"> & { id: number | null };
+type SpecForm = Omit<Spec, "id" | "styleId" | "styleNumber" | "styleName" | "updatedAt"> & { id: number | null; styleId: number | null };
 
 const API = "/api/tech-specifications";
 // Checklist items are part of the form structure; selections are stored as JSON keyed by `key`.

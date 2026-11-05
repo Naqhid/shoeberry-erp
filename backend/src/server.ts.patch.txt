@@ -1,0 +1,11 @@
+Add these two lines to `backend/src/server.ts`:
+
+1. With the other route imports:
+
+import samplePlanningRouter from "./routes/samplePlanning.js";
+
+2. With the other `app.use(...)` route registrations:
+
+app.use("/api/sample-planning", samplePlanningRouter);
+
+Do not replace your existing `server.ts`; keep all current route registrations.

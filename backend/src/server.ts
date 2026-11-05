@@ -135,7 +135,7 @@ for (const table of masterNames) {
       delete body.id; delete body.created_at; delete body.updated_at;
       const columns=Object.keys(body);
       if(!columns.length)return res.status(400).json({message:"No fields supplied"});
-      const values=columns.map(c=>body[c]);
+      const values=columns.map(c=>body[c]) as any[];
       const [result]=await pool.execute(`INSERT INTO ${quote(table)} (${columns.map(quote).join(",")}) VALUES (${columns.map(()=>"?").join(",")})`,values);
       const insertId=(result as {insertId:number}).insertId;
       const [rows]=await pool.query(`SELECT * FROM ${quote(table)} WHERE id=?`,[insertId]);
@@ -152,7 +152,7 @@ for (const table of masterNames) {
       delete body.id; delete body.created_at; delete body.updated_at;
       const columns=Object.keys(body);
       if(!columns.length)return res.status(400).json({message:"No fields supplied"});
-      await pool.execute(`UPDATE ${quote(table)} SET ${columns.map(c=>`${quote(c)}=?`).join(",")} WHERE id=?`,[...columns.map(c=>body[c]),req.params.id]);
+      await pool.execute(`UPDATE ${quote(table)} SET ${columns.map(c=>`${quote(c)}=?`).join(",")} WHERE id=?`,[...columns.map(c=>body[c]),req.params.id] as any[]);
       const [rows]=await pool.query(`SELECT * FROM ${quote(table)} WHERE id=?`,[req.params.id]);
       res.json((rows as any[])[0]);
     } catch(error){res.status(400).json({message:`Unable to update ${table}`,error:String(error)});}

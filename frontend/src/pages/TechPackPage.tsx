@@ -22,6 +22,7 @@ type Content = { key: string; label: string; ready: boolean; detail: string };
 
 const API = "/api/tech-packs";
 const EDITABLE = ["Draft", "Changes Required"];
+const PACK_STATUSES = ["Draft", "Submitted", "Pending Approval", "Changes Required", "Approved", "Released"];
 const MAX_PDF = 15 * 1024 * 1024;
 const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6] disabled:cursor-not-allowed disabled:bg-[#f4f7fa] disabled:text-[#718096]";
 const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
@@ -198,6 +199,19 @@ export default function TechPackPage() {
     finally { setBusy(false); }
   }
 
+  async function changeStatus(status: string) {
+    if (!form.id || status === form.status) return;
+    setBusy(true);
+    try {
+      const r = await fetch(`${API}/${form.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Status update failed (${r.status})`);
+      applyPack(d as Pack); setRevisions(await fetchRevisions((d as Pack).styleId)); refreshList();
+      toast(`Status set to ${status}.`);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not update status.", "error"); }
+    finally { setBusy(false); }
+  }
+
   function preview() {
     if (pdfFile) { window.open(URL.createObjectURL(pdfFile), "_blank"); return; }
     if (form.pdfUrl) { window.open(form.pdfUrl, "_blank"); return; }
@@ -240,7 +254,9 @@ export default function TechPackPage() {
             </select>
           </Field>
           <Field name="Pack status">
-            <select className={inputClass} disabled value={form.status}><option>{form.status}</option></select>
+            <select className={inputClass} disabled={!form.id} value={form.status} onChange={e => void changeStatus(e.target.value)}>
+              {PACK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
           </Field>
           <Field name="Prepared by">
             <input className={inputClass} disabled={locked} value={form.preparedBy} onChange={e => set("preparedBy", e.target.value)} placeholder="Name of the preparer" />

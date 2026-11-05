@@ -17,7 +17,7 @@ const STATUSES = ["Pending", "Under Evaluation", "Approved", "Rejected"];
 
 // Never select image_data in list queries; only its length so the UI knows a swatch exists.
 const LIST_COLUMNS = `id, material_code, description, category, uom, supplier, sample_requirement,
-  notes, status, file_name, OCTET_LENGTH(image_data) AS image_len, updated_at`;
+  notes, status, style_id, colourway_id, colour_reference, file_name, OCTET_LENGTH(image_data) AS image_len, updated_at`;
 
 const shape = (row) => ({
   id: row.id,
@@ -29,6 +29,9 @@ const shape = (row) => ({
   sampleRequirement: row.sample_requirement || "",
   notes: row.notes || "",
   status: row.status,
+  styleId: row.style_id ?? null,
+  colourwayId: row.colourway_id ?? null,
+  colourReference: row.colour_reference || "",
   fileName: row.file_name || null,
   // updated_at in the query string busts the browser cache when the swatch is replaced.
   url: row.image_len ? `/api/sample-materials/${row.id}/image?v=${new Date(row.updated_at).getTime()}` : null,
@@ -39,6 +42,8 @@ const fields = (b) => [
   String(b.materialCode || "").trim(), String(b.description || "").trim(), b.category || "", b.uom || "",
   b.supplier || "", b.sampleRequirement || "", b.notes || "",
   STATUSES.includes(b.status) ? b.status : "Pending",
+  b.styleId ? Number(b.styleId) : null, b.colourwayId ? Number(b.colourwayId) : null,
+  String(b.colourReference || "").trim(),
 ];
 
 // Server-side paginated list: { data, pagination }.
@@ -88,8 +93,8 @@ router.post("/", upload.single("image"), async (req, res) => {
     const file = req.file;
     const [result] = await pool.execute(
       `INSERT INTO sample_materials
-       (material_code, description, category, uom, supplier, sample_requirement, notes, status, file_name, mime_type, image_data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (material_code, description, category, uom, supplier, sample_requirement, notes, status, style_id, colourway_id, colour_reference, file_name, mime_type, image_data)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [...f, file ? file.originalname : null, file ? file.mimetype : null, file ? file.buffer : null]
     );
     const [rows] = await pool.query(`SELECT ${LIST_COLUMNS} FROM sample_materials WHERE id=?`, [result.insertId]);
@@ -107,7 +112,7 @@ router.put("/:id", upload.single("image"), async (req, res) => {
   try {
     const f = fields(req.body || {});
     if (!f[0] || !f[1]) return res.status(400).json({ error: "Material code and description are required." });
-    const sets = ["material_code=?", "description=?", "category=?", "uom=?", "supplier=?", "sample_requirement=?", "notes=?", "status=?"];
+    const sets = ["material_code=?", "description=?", "category=?", "uom=?", "supplier=?", "sample_requirement=?", "notes=?", "status=?", "style_id=?", "colourway_id=?", "colour_reference=?"];
     const params = [...f];
     if (req.file) {
       sets.push("file_name=?", "mime_type=?", "image_data=?");

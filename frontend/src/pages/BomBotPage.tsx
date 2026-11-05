@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Check, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { Button, Card } from "../components/PageUI";
+import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+import { defaultApprovalChain } from "../approvalChain";
+import type { ApprovalStep } from "../approvalChain";
 
-type StyleOpt = { id: number; styleNumber: string; styleName: string };
-type Line = { id: number; styleId: number; component: string; material: string; usageQty: number; uom: string; revision: number };
-type Draft = { id: number | null; component: string; material: string; usageQty: string; uom: string; revision: string };
+type BomType = "BOM" | "BOT";
+type Line = { id: number; headerId: number | null; component: string; material: string; usageQty: number; uom: string };
+type Draft = { id: number | null; component: string; material: string; usageQty: string; uom: string };
+type Header = { id: number; bomType: BomType; article: string; season: string; revision: string; status: string; approvalStatus: string; approvals: ApprovalStep[] };
+type HeaderDraft = { id: number | null; article: string; season: string; revision: string; status: string };
 
 const API = "/api/bom";
-// Tooling checklist items are part of the form structure; selections are stored per style as JSON keyed by `key`.
+// Tooling checklist items (BOT) are part of the form structure; selections are stored per record as JSON keyed by `key`.
 const TOOLING: { key: string; label: string }[] = [
   { key: "dies", label: "Cutting dies" },
   { key: "soleMould", label: "Sole mould" },
@@ -20,13 +25,26 @@ const TOOLING: { key: string; label: string }[] = [
   { key: "amortization", label: "Amortization method" },
 ];
 const cell = "w-full rounded-lg border border-[#ccd6e0] bg-white px-2.5 py-2 text-[12px] text-[#243447] outline-none focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
-const pad = (n: number) => String(n).padStart(2, "0");
+const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
+const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
+const emptyHeader = (): HeaderDraft => ({ id: null, article: "", season: "", revision: "1", status: "Active" });
+const apprTone = (s: string): "green" | "amber" | "red" | "blue" | "gray" =>
+  s === "Approved" ? "green" : s === "Changes Required" ? "red" : s === "Submitted" || s === "Pending Approval" ? "amber" : "blue";
 
-export default function BomBotPage() {
+export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   const toast = useToast();
-  const [styles, setStyles] = useState<StyleOpt[]>([]);
-  const [styleId, setStyleId] = useState("");
+  const navigate = useNavigate();
+  const isBot = bomType === "BOT";
+
+  // ---- Main content (header) records ----
+  const [headers, setHeaders] = useState<Header[]>([]);
+  const [headerForm, setHeaderForm] = useState<HeaderDraft>(emptyHeader);
+  const [headerBusy, setHeaderBusy] = useState(false);
+  // The record whose lines / checklist are being worked on.
+  const [activeId, setActiveId] = useState<number | null>(null);
+
+  // ---- Lines + tooling (per record) ----
   const [lines, setLines] = useState<Line[]>([]);
   const [checklist, setChecklist] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
@@ -36,13 +54,8 @@ export default function BomBotPage() {
   const [uoms, setUoms] = useState<string[]>([]);
   const [materials, setMaterials] = useState<string[]>([]);
 
-  // Styles, UOMs and material suggestions all come from the database.
+  // UOM and material suggestions come from master data.
   useEffect(() => {
-    fetch("/api/styles?page=1&limit=500").then(r => (r.ok ? r.json() : Promise.reject())).then(d => {
-      const list = rowsOf<StyleOpt>(d);
-      setStyles(list);
-      if (list.length) setStyleId(String(list[0].id)); // latest style first
-    }).catch(() => setStyles([]));
     const master = (endpoint: string, pick: (r: Record<string, unknown>) => string, apply: (v: string[]) => void) =>
       fetch(`/api/masters/${endpoint}?page=1&limit=100&sort=id&direction=asc`).then(r => (r.ok ? r.json() : Promise.reject()))
         .then(d => apply(rowsOf<Record<string, unknown>>(d).filter(r => (r.status ?? "Active") === "Active").map(pick).filter(Boolean)))
@@ -51,30 +64,87 @@ export default function BomBotPage() {
     void master("plm_material_components", r => String(r.description ?? r.code ?? ""), setMaterials);
   }, []);
 
-  const loadBom = useCallback((id: string) => {
+  const loadHeaders = useCallback(() => {
+    fetch(`${API}/headers?type=${bomType}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load ${bomType} records`))))
+      .then(d => setHeaders(rowsOf<Header>(d)))
+      .catch(() => setHeaders([]));
+  }, [bomType]);
+  useEffect(() => { loadHeaders(); }, [loadHeaders]);
+
+  const loadDetail = useCallback((id: number | null) => {
     if (!id) { setLines([]); setChecklist({}); return; }
     setLoading(true);
-    fetch(`${API}?styleId=${id}`)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load the BOM (${r.status})`))))
+    fetch(`${API}?headerId=${id}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load the ${bomType} (${r.status})`))))
       .then(d => { setLines(d.lines || []); setChecklist(d.tooling?.checklist || {}); })
       .catch((e: Error) => { setLines([]); setChecklist({}); toast(e.message, "error"); })
       .finally(() => setLoading(false));
-  }, [toast]);
-  useEffect(() => { setDraft(null); loadBom(styleId); }, [styleId, loadBom]);
+  }, [toast, bomType]);
+  useEffect(() => { setDraft(null); loadDetail(activeId); }, [activeId, loadDetail]);
 
-  const style = styles.find(s => String(s.id) === styleId);
-  const fmtUsage = (l: Line) => `${l.usageQty} ${l.uom}`.trim();
+  const activeHeader = headers.find(h => h.id === activeId) || null;
 
-  function startAdd() {
-    setDraft({ id: null, component: "", material: "", usageQty: "", uom: "", revision: String(lines.length ? Math.max(...lines.map(l => l.revision)) : 1) });
+  // ---- Header handlers ----
+  const setHeaderField = (key: keyof HeaderDraft, value: string) => setHeaderForm(f => ({ ...f, [key]: value }));
+  function editHeader(h: Header) {
+    setHeaderForm({ id: h.id, article: h.article, season: h.season, revision: h.revision, status: h.status });
+    setActiveId(h.id);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
-  function startEdit(l: Line) {
-    setDraft({ id: l.id, component: l.component, material: l.material, usageQty: String(l.usageQty), uom: l.uom, revision: String(l.revision) });
+  function resetHeader() { setHeaderForm(emptyHeader()); }
+
+  async function saveHeader() {
+    if (!headerForm.article.trim()) { toast("Article is required.", "error"); return; }
+    setHeaderBusy(true);
+    try {
+      const body = { bomType, article: headerForm.article, season: headerForm.season, revision: headerForm.revision, status: headerForm.status };
+      const r = await fetch(headerForm.id ? `${API}/headers/${headerForm.id}` : `${API}/headers`, {
+        method: headerForm.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
+      const saved: Header = await r.json();
+      toast(headerForm.id ? `${bomType} record updated.` : `${bomType} record added.`);
+      setActiveId(saved.id);
+      setHeaderForm({ id: saved.id, article: saved.article, season: saved.season, revision: saved.revision, status: saved.status });
+      loadHeaders();
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not save record.", "error"); }
+    finally { setHeaderBusy(false); }
   }
+
+  async function removeHeader(h: Header) {
+    if (!window.confirm(`Delete ${bomType} record for article ${h.article}?`)) return;
+    try {
+      const r = await fetch(`${API}/headers/${h.id}`, { method: "DELETE" });
+      if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
+      toast(`${bomType} record removed.`);
+      if (headerForm.id === h.id) resetHeader();
+      if (activeId === h.id) setActiveId(null);
+      loadHeaders();
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not delete record.", "error"); }
+  }
+
+  // Submit a header for approval so it appears in Approvals & Release with an approval status.
+  async function submitHeader(h: Header) {
+    try {
+      const r = await fetch(`${API}/headers/${h.id}/submit`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approvals: defaultApprovalChain() }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Submit failed");
+      toast(`${bomType} ${h.article} submitted for approval.`); loadHeaders();
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not submit for approval.", "error"); }
+  }
+
+  function newRecord() { resetHeader(); setActiveId(null); window.scrollTo({ top: 0, behavior: "smooth" }); }
+
+  // ---- Line handlers ----
+  function startAdd() { setDraft({ id: null, component: "", material: "", usageQty: "", uom: "" }); }
+  function startEdit(l: Line) { setDraft({ id: l.id, component: l.component, material: l.material, usageQty: String(l.usageQty), uom: l.uom }); }
   const setDraftField = (key: keyof Draft, value: string) => setDraft(d => (d ? { ...d, [key]: value } : d));
 
   async function saveLine() {
-    if (!draft || !styleId) return;
+    if (!draft || !activeId) return;
     if (!draft.component.trim() || !draft.material.trim()) { toast("Component and material are required.", "error"); return; }
     if (!(Number(draft.usageQty) > 0)) { toast("Usage per pair must be greater than zero.", "error"); return; }
     if (uoms.length && !draft.uom) { toast("Select a unit of measure.", "error"); return; }
@@ -82,38 +152,40 @@ export default function BomBotPage() {
     try {
       const r = await fetch(draft.id ? `${API}/lines/${draft.id}` : `${API}/lines`, {
         method: draft.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ styleId: Number(styleId), component: draft.component, material: draft.material, usageQty: Number(draft.usageQty), uom: draft.uom, revision: Number(draft.revision) || 1 }),
+        body: JSON.stringify({ headerId: activeId, component: draft.component, material: draft.material, usageQty: Number(draft.usageQty), uom: draft.uom }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
-      toast(draft.id ? "BOM line updated." : "BOM line added.");
-      setDraft(null); loadBom(styleId);
-    } catch (e) { toast(e instanceof Error ? e.message : "Could not save BOM line.", "error"); }
+      toast(draft.id ? "Line updated." : "Line added.");
+      setDraft(null); loadDetail(activeId);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not save line.", "error"); }
     finally { setSaving(false); }
   }
 
   async function removeLine(l: Line) {
-    if (!window.confirm(`Remove ${l.component} (${l.material}) from the BOM?`)) return;
+    if (!window.confirm(`Remove ${l.component} (${l.material})?`)) return;
     try {
       const r = await fetch(`${API}/lines/${l.id}`, { method: "DELETE" });
       if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
-      toast("BOM line removed."); loadBom(styleId);
-    } catch (e) { toast(e instanceof Error ? e.message : "Could not remove BOM line.", "error"); }
+      toast("Line removed."); loadDetail(activeId);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not remove line.", "error"); }
   }
 
   async function saveTooling() {
-    if (!styleId) return;
+    if (!activeId) return;
     setToolingBusy(true);
     try {
-      const r = await fetch(`${API}/tooling/${styleId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checklist }) });
+      const r = await fetch(`${API}/tooling/${activeId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checklist }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
       toast("Tooling checklist saved.");
     } catch (e) { toast(e instanceof Error ? e.message : "Could not save the checklist.", "error"); }
     finally { setToolingBusy(false); }
   }
 
+  const fmtUsage = (l: Line) => `${l.usageQty} ${l.uom}`.trim();
+
   const renderDraftRow = (key: string) => draft && <tr key={key} className="border-t border-[#edf1f5] bg-[#f8fbfe] align-top">
-    <td className="px-3 py-2"><input className={cell} value={draft.component} onChange={e => setDraftField("component", e.target.value)} placeholder="e.g. Upper" aria-label="Component" autoFocus /></td>
-    <td className="px-3 py-2"><input className={cell} list="bom-material-options" value={draft.material} onChange={e => setDraftField("material", e.target.value)} placeholder="Material" aria-label="Material" /></td>
+    <td className="px-3 py-2"><input className={cell} list="bom-component-options" value={draft.component} onChange={e => setDraftField("component", e.target.value)} placeholder={materials.length ? "Search master data…" : "No components in master"} aria-label="Component" autoFocus /></td>
+    <td className="px-3 py-2"><input className={cell} list="bom-material-options" value={draft.material} onChange={e => setDraftField("material", e.target.value)} placeholder={materials.length ? "Search master data…" : "No materials in master"} aria-label="Material" /></td>
     <td className="px-3 py-2"><div className="flex gap-2">
       <input className={`${cell} w-24`} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" />
       <select className={cell} value={draft.uom} onChange={e => setDraftField("uom", e.target.value)} aria-label="Unit of measure">
@@ -121,37 +193,44 @@ export default function BomBotPage() {
         {draft.uom && !uoms.includes(draft.uom) && <option>{draft.uom}</option>}
         {uoms.map(u => <option key={u}>{u}</option>)}
       </select></div></td>
-    <td className="px-3 py-2"><input className={`${cell} w-20`} type="number" min="1" step="1" value={draft.revision} onChange={e => setDraftField("revision", e.target.value)} aria-label="Revision" /></td>
     <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
       <button onClick={() => void saveLine()} disabled={saving} title="Save line" className="rounded-md border border-[#d7e1ec] p-1.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"><Check size={14} /></button>
       <button onClick={() => setDraft(null)} title="Cancel" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-slate-50"><X size={14} /></button></div></td>
   </tr>;
 
   return <div className="space-y-5 text-[#243447]">
-    <div className="flex items-center justify-between gap-3">
-      <div className="text-[11px] text-[#718096]">{style ? <>BOM for style · <span className="font-semibold text-[#527da4]">{style.styleNumber} · {style.styleName}</span></> : "No style selected"}</div>
-      <Button variant="primary" onClick={() => setStyleId("")}>＋ New BOM / BOT</Button>
-    </div>
+    {/* Main content: article / season / revision / status */}
+    <Card title={`${bomType} main content`} action={headerForm.id ? <Button onClick={newRecord}><Plus size={13} className="mr-1 inline" /> New record</Button> : undefined}>
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+        <label className="block"><span className={labelClass}>Article</span>
+          <input className={inputClass} value={headerForm.article} onChange={e => setHeaderField("article", e.target.value)} placeholder="e.g. FW-13910" /></label>
+        <label className="block"><span className={labelClass}>Season</span>
+          <input className={inputClass} value={headerForm.season} onChange={e => setHeaderField("season", e.target.value)} placeholder="e.g. SS-26" /></label>
+        <label className="block"><span className={labelClass}>Revision</span>
+          <input className={inputClass} value={headerForm.revision} onChange={e => setHeaderField("revision", e.target.value)} placeholder="e.g. 1" /></label>
+        <label className="block"><span className={labelClass}>Status</span>
+          <select className={inputClass} value={headerForm.status} onChange={e => setHeaderField("status", e.target.value)}><option>Active</option><option>Inactive</option></select></label>
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => void saveHeader()} disabled={headerBusy}><Save size={14} className="mr-1.5 inline" />{headerBusy ? "Saving…" : headerForm.id ? `Update ${bomType}` : `Save ${bomType}`}</Button>
+        <span className="self-center text-[10px] text-[#8a98a9]">Save the record, then add {isBot ? "tooling items" : "BOM lines"} below.</span>
+      </div>
+    </Card>
 
-    <Card title="Engineering BOM & Bill of Tooling" action={
-      <select className="rounded-lg border border-[#ccd6e0] bg-white px-3 py-2 text-[12px] outline-none focus:border-[#527da4]" value={styleId} onChange={e => setStyleId(e.target.value)} aria-label="Style">
-        <option value="">{styles.length ? "Select style" : "No styles saved yet"}</option>
-        {styles.map(s => <option key={s.id} value={s.id}>{s.styleNumber} · {s.styleName}</option>)}
-      </select>}>
-      <p className="mb-4 text-[11px] text-[#718096]">Distinguish sample-level consumption from the approved bulk BOM.</p>
-      {!styleId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">{styles.length ? "Select a style to view or start its BOM." : "Create a style in Style & Colourways first, then build its BOM here."}</div>
+    {/* Per-record detail: BOM lines, or BOT tooling checklist */}
+    {!isBot && <Card title={activeHeader ? `BOM lines · ${activeHeader.article}` : "BOM lines"}>
+      {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOM lines.</div>
       : <>
         <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-3 py-3">Component</th><th className="px-3 py-3">Material</th><th className="px-3 py-3">Usage / pair</th><th className="px-3 py-3">Revision</th><th className="px-3 py-3 text-right"></th></tr></thead>
+          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-3 py-3">Component</th><th className="px-3 py-3">Material</th><th className="px-3 py-3">Usage / pair</th><th className="px-3 py-3 text-right"></th></tr></thead>
           <tbody>
-            {loading ? <tr><td colSpan={5} className="p-6 text-center text-[#718096]">Loading BOM…</td></tr>
-            : lines.length === 0 && !draft ? <tr><td colSpan={5} className="p-6 text-center text-[#718096]">No BOM lines yet. Use “Add BOM line” to start this style's BOM.</td></tr>
+            {loading ? <tr><td colSpan={4} className="p-6 text-center text-[#718096]">Loading BOM…</td></tr>
+            : lines.length === 0 && !draft ? <tr><td colSpan={4} className="p-6 text-center text-[#718096]">No BOM lines yet. Use “Add BOM line” to start.</td></tr>
             : lines.map(l => draft?.id === l.id ? renderDraftRow(`edit-${l.id}`)
               : <tr key={l.id} className="border-t border-[#edf1f5] hover:bg-[#fafcff]">
                   <td className="px-3 py-3 text-[#34465a]">{l.component}</td>
                   <td className="px-3 py-3 text-[#34465a]">{l.material}</td>
                   <td className="px-3 py-3 text-[#34465a]">{fmtUsage(l)}</td>
-                  <td className="px-3 py-3 text-[#34465a]">{pad(l.revision)}</td>
                   <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
                     <button onClick={() => startEdit(l)} disabled={Boolean(draft)} title="Edit line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#527da4] hover:bg-blue-50 disabled:opacity-40"><Pencil size={13} /></button>
                     <button onClick={() => void removeLine(l)} disabled={Boolean(draft)} title="Remove line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"><Trash2 size={13} /></button></div></td>
@@ -159,21 +238,49 @@ export default function BomBotPage() {
             {draft && draft.id === null && renderDraftRow("new")}
           </tbody>
         </table></div>
+        <datalist id="bom-component-options">{materials.map(m => <option key={m} value={m} />)}</datalist>
         <datalist id="bom-material-options">{materials.map(m => <option key={m} value={m} />)}</datalist>
         <div className="mt-4"><Button onClick={startAdd} disabled={Boolean(draft)}><Plus size={13} className="mr-1 inline" /> Add BOM line</Button></div>
       </>}
-    </Card>
+    </Card>}
 
-    <Card title="Tooling / BOT checklist">
-      <div className="divide-y divide-[#edf1f5]">
-        {TOOLING.map(item => <label key={item.key} className={`flex items-center gap-3 py-2.5 text-[12px] text-[#34465a] ${styleId ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
-          <input type="checkbox" disabled={!styleId} checked={Boolean(checklist[item.key])} onChange={() => setChecklist(c => ({ ...c, [item.key]: !c[item.key] }))} className="h-4 w-4 rounded border-[#ccd6e0] accent-[#527da4]" />{item.label}
-        </label>)}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={() => void saveTooling()} disabled={!styleId || toolingBusy}><Save size={14} className="mr-1.5 inline" />{toolingBusy ? "Saving…" : "Save tooling checklist"}</Button>
-        <span className="text-[10px] text-[#8a98a9]">Saved per style.</span>
-      </div>
+    {isBot && <Card title={activeHeader ? `Tooling / BOT checklist · ${activeHeader.article}` : "Tooling / BOT checklist"}>
+      {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to set its tooling checklist.</div>
+      : <>
+        <div className="divide-y divide-[#edf1f5]">
+          {TOOLING.map(item => <label key={item.key} className="flex cursor-pointer items-center gap-3 py-2.5 text-[12px] text-[#34465a]">
+            <input type="checkbox" checked={Boolean(checklist[item.key])} onChange={() => setChecklist(c => ({ ...c, [item.key]: !c[item.key] }))} className="h-4 w-4 rounded border-[#ccd6e0] accent-[#527da4]" />{item.label}
+          </label>)}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <Button variant="primary" onClick={() => void saveTooling()} disabled={toolingBusy}><Save size={14} className="mr-1.5 inline" />{toolingBusy ? "Saving…" : "Save tooling checklist"}</Button>
+        </div>
+      </>}
+    </Card>}
+
+    {/* Saved records at the bottom, with status + approval status */}
+    <Card title={`Saved ${bomType} records`}>
+      {headers.length === 0 ? <div className="py-8 text-center text-xs text-[#718096]">No {bomType} records yet. Fill in the main content above and save.</div>
+      : <>
+        <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[680px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Article</th><th className="px-4 py-3">Season</th><th className="px-4 py-3">Revision</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Approval</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+          <tbody>{headers.map(h => <tr key={h.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${h.id === activeId ? "bg-[#f4f8fc]" : ""}`}>
+            <td className="px-4 py-3 font-semibold text-[#243447]">{h.article}</td>
+            <td className="px-4 py-3 text-[#34465a]">{h.season || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{h.revision}</td>
+            <td className="px-4 py-3"><Badge tone={h.status === "Active" ? "green" : "gray"}>{h.status}</Badge></td>
+            <td className="px-4 py-3">
+              <Badge tone={apprTone(h.approvalStatus)}>{h.approvalStatus}</Badge>
+              {h.approvals?.length ? <span className="ml-1.5 text-[10px] text-[#8795a5]">{h.approvals.filter(a => a.status === "Approved").length}/{h.approvals.length}</span> : null}
+            </td>
+            <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
+              {["Draft", "Changes Required"].includes(h.approvalStatus) && <button onClick={() => void submitHeader(h)} title="Submit for approval" className="rounded-md border border-[#d7e1ec] px-2 py-1.5 text-[10px] font-semibold text-[#527da4] hover:bg-blue-50">Submit</button>}
+              <button onClick={() => editHeader(h)} title="Open / edit" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#527da4] hover:bg-blue-50"><Pencil size={13} /></button>
+              <button onClick={() => void removeHeader(h)} title="Delete" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600"><Trash2 size={13} /></button></div></td>
+          </tr>)}</tbody>
+        </table></div>
+        <button type="button" onClick={() => navigate("/approvals-and-release")} className="mt-3 text-[11px] font-bold text-[#527da4] hover:underline">Go to Approvals &amp; Release →</button>
+      </>}
     </Card>
   </div>;
 }

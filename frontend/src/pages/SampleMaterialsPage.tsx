@@ -12,10 +12,16 @@ type Tone = "green" | "amber" | "red" | "blue" | "gray";
 type Material = {
   id: number; materialCode: string; description: string; category: string; uom: string; supplier: string;
   sampleRequirement: string; notes: string; status: string; url?: string | null;
+  styleId?: number | null; colourwayId?: number | null; colourReference?: string;
 };
 type MaterialForm = Omit<Material, "id" | "url"> & { id: number | null };
 type MaterialRequest = {
   id: number; requestCode: string; materialName: string; supplier: string; quantity: string; status: string; approvals: ApprovalStep[];
+};
+// A colourway sourced from Style & Colourways (feeds the Colour & Swatches selector/list).
+type StyleColourway = {
+  id: number; styleId: number; styleNumber: string; styleName: string;
+  colourwayCode: string; colourwayName: string; colourReference: string; status: string; url?: string | null;
 };
 
 const TABS: Tab[] = ["Materials", "Colour & Swatches", "Requests"];
@@ -40,7 +46,7 @@ const toneOf = (s: string): Tone =>
 const genCode = (prefix: string) => `${prefix}-${String(Date.now()).slice(-5)}`;
 const makeForm = (): MaterialForm => ({
   id: null, materialCode: genCode("MAT"), description: "", category: "", uom: "", supplier: "",
-  sampleRequirement: "", notes: "", status: "Pending",
+  sampleRequirement: "", notes: "", status: "Pending", styleId: null, colourwayId: null, colourReference: "",
 });
 const emptyRequest = { materialId: "", quantity: "", targetDate: "", priority: "Normal" };
 const rowsOf = <T,>(d: unknown): T[] =>
@@ -89,6 +95,10 @@ export default function SampleMaterialsPage() {
   const [uoms, setUoms] = useState<string[]>([]);
   const [suppliers, setSuppliers] = useState<string[]>([]);
 
+  // Colourways sourced from Style & Colourways — for the colour selector + Colour & Swatches tab.
+  const [colourways, setColourways] = useState<StyleColourway[]>([]);
+  const [cwLoading, setCwLoading] = useState(true);
+
   // Colour & Swatches list (server-side paginated)
   const [materials, setMaterials] = useState<Material[]>([]);
   const [mLoading, setMLoading] = useState(true);
@@ -121,6 +131,17 @@ export default function SampleMaterialsPage() {
     void names("plm_supplier_master", r => String(r.name ?? r.code ?? ""), setSuppliers);
   }, []);
 
+  // Colours & swatches come from what was added in Style & Colourways.
+  const loadColourways = useCallback(() => {
+    setCwLoading(true);
+    fetch("/api/styles/colourways/all")
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load colourways (${r.status})`))))
+      .then(d => setColourways(Array.isArray(d) ? d : []))
+      .catch(() => setColourways([]))
+      .finally(() => setCwLoading(false));
+  }, []);
+  useEffect(() => { loadColourways(); }, [loadColourways]);
+
   const loadMaterials = useCallback(() => {
     setMLoading(true);
     fetch(`/api/sample-materials?page=${mPage}&limit=${mPageSize}`)
@@ -149,7 +170,7 @@ export default function SampleMaterialsPage() {
 
   function openMaterial(m: Material) {
     if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
-    setForm({ id: m.id, materialCode: m.materialCode, description: m.description, category: m.category, uom: m.uom, supplier: m.supplier, sampleRequirement: m.sampleRequirement, notes: m.notes, status: m.status });
+    setForm({ id: m.id, materialCode: m.materialCode, description: m.description, category: m.category, uom: m.uom, supplier: m.supplier, sampleRequirement: m.sampleRequirement, notes: m.notes, status: m.status, styleId: m.styleId ?? null, colourwayId: m.colourwayId ?? null, colourReference: m.colourReference || "" });
     setImageFile(null); setPreview(m.url || null); setTab("Materials");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -169,6 +190,9 @@ export default function SampleMaterialsPage() {
       const isEdit = Boolean(form.id);
       const data = new FormData();
       (["materialCode", "description", "category", "uom", "supplier", "sampleRequirement", "notes", "status"] as const).forEach(k => data.append(k, form[k]));
+      data.append("styleId", form.styleId ? String(form.styleId) : "");
+      data.append("colourwayId", form.colourwayId ? String(form.colourwayId) : "");
+      data.append("colourReference", form.colourReference || "");
       if (imageFile) data.append("image", imageFile);
       const r = await fetch(isEdit ? `/api/sample-materials/${form.id}` : "/api/sample-materials", { method: isEdit ? "PUT" : "POST", body: data });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
@@ -180,6 +204,40 @@ export default function SampleMaterialsPage() {
       loadMaterials();
     } catch (err) { toast(err instanceof Error ? err.message : "Could not save material.", "error"); }
     finally { setBusy(false); }
+  }
+
+  // Pick a colourway from Style & Colourways: copies its colour reference and shows its swatch.
+  function pickColourway(colourwayId: string) {
+    const cw = colourways.find(c => String(c.id) === colourwayId);
+    setForm(old => ({
+      ...old,
+      styleId: cw ? cw.styleId : null,
+      colourwayId: cw ? cw.id : null,
+      colourReference: cw ? cw.colourReference : "",
+    }));
+    // Only preview the colourway swatch when the material has no image of its own.
+    if (cw?.url && !imageFile) {
+      if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+      setPreview(cw.url);
+    }
+  }
+
+  // Submit a saved material into the approval flow via a material request so it
+  // surfaces on the Approvals & Release page (kind "Material").
+  async function submitForApproval(m: Material) {
+    try {
+      const r = await fetch("/api/material-requests", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestCode: genCode("MR"), materialName: m.description, materialType: m.category || "Material",
+          supplier: m.supplier, colourReference: m.colourReference || "", quantity: m.sampleRequirement || "",
+          description: m.notes, status: "Submitted", approvals: defaultApprovalChain(),
+        }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Submit failed (${r.status})`);
+      toast(`${m.materialCode} submitted for approval.`);
+      if (rPage === 1) loadRequests(); else setRPage(1);
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not submit for approval.", "error"); }
   }
 
   async function changeStatus(m: Material, status: string) {
@@ -247,6 +305,13 @@ export default function SampleMaterialsPage() {
             <datalist id="supplier-options">{suppliers.map(s => <option key={s} value={s} />)}</datalist>
           </Field>
           <Field label="Sample requirement"><input className={inputClass} value={form.sampleRequirement} onChange={e => set("sampleRequirement", e.target.value)} placeholder="e.g. 5 metres" /></Field>
+          <Field label="Colour / swatch (from Style & Colourways)">
+            <select className={inputClass} value={form.colourwayId ? String(form.colourwayId) : ""} onChange={e => pickColourway(e.target.value)}>
+              <option value="">{cwLoading ? "Loading colourways…" : colourways.length ? "Select a colourway" : "No colourways in Style & Colourways"}</option>
+              {colourways.map(c => <option key={c.id} value={c.id}>{c.styleNumber} · {c.colourwayCode} · {c.colourwayName}{c.colourReference ? ` (${c.colourReference})` : ""}</option>)}
+            </select>
+          </Field>
+          <Field label="Colour reference / Pantone"><input className={inputClass} value={form.colourReference || ""} onChange={e => set("colourReference", e.target.value)} placeholder="Auto-filled from the selected colourway" /></Field>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -267,18 +332,23 @@ export default function SampleMaterialsPage() {
       </form>}
 
       {tab === "Colour & Swatches" && <div>
-        {mLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading materials…</div>
-        : materials.length === 0 ? <div className="py-6 text-xs text-[#718096]">No materials saved yet. Add one in the Materials tab.</div>
-        : materials.map(m => <div key={m.id} className="flex items-center gap-3 border-b border-[#edf1f5] py-3 last:border-0">
-            {m.url && <img src={m.url} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />}
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-bold text-[#243447]">{m.description}</div>
-              <div className="mt-0.5 truncate text-[11px] text-[#718096]">{m.materialCode} · {m.supplier || "No supplier"}</div>
-            </div>
-            <button type="button" onClick={() => openMaterial(m)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
-            <StatusSelect value={m.status} onChange={s => void changeStatus(m, s)} />
-          </div>)}
-        <Pager page={mPage} pageSize={mPageSize} total={mTotal} count={materials.length} totalPages={mTotalPages} onPage={setMPage} onPageSize={n => { setMPageSize(n); setMPage(1); }} />
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-[11px] text-[#718096]">Colours and swatches sourced from <span className="font-semibold text-[#527da4]">Style &amp; Colourways</span>.</p>
+          <Button onClick={loadColourways}>Refresh</Button>
+        </div>
+        {cwLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading colourways…</div>
+        : colourways.length === 0 ? <div className="py-6 text-xs text-[#718096]">No colourways yet. Add them in Style &amp; Colourways.</div>
+        : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {colourways.map(c => <div key={c.id} className="flex items-center gap-3 rounded-xl border border-[#e1e8ef] p-3">
+              {c.url ? <img src={c.url} alt={c.colourwayName} className="h-12 w-12 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />
+                : <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">No swatch</div>}
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12px] font-bold text-[#243447]">{c.colourwayCode} · {c.colourwayName}</div>
+                <div className="mt-0.5 truncate text-[11px] text-[#718096]">{c.styleNumber} · {c.colourReference || "No reference"}</div>
+              </div>
+              <Button onClick={() => { pickColourway(String(c.id)); setTab("Materials"); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Use</Button>
+            </div>)}
+          </div>}
       </div>}
 
       {tab === "Requests" && <div>
@@ -316,6 +386,26 @@ export default function SampleMaterialsPage() {
           <Button onClick={() => navigate("/approvals-and-release")}>Go to Approvals &amp; Release →</Button>
         </div>
       </div>}
+    </Card>
+
+    {/* Saved sample materials — shown at the bottom once materials are saved. */}
+    <Card title="Saved sample materials">
+      {mLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading materials…</div>
+      : materials.length === 0 ? <div className="py-6 text-xs text-[#718096]">No materials saved yet. Add one in the Materials tab.</div>
+      : <div className="divide-y divide-[#edf1f5]">
+          {materials.map(m => <div key={m.id} className="flex items-center gap-3 py-3">
+            {m.url ? <img src={m.url} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />
+              : <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">—</div>}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[12px] font-bold text-[#243447]">{m.description}</div>
+              <div className="mt-0.5 truncate text-[11px] text-[#718096]">{m.materialCode} · {m.supplier || "No supplier"}{m.colourReference ? ` · ${m.colourReference}` : ""}</div>
+            </div>
+            <Badge tone={toneOf(m.status)}>{m.status}</Badge>
+            <button type="button" onClick={() => openMaterial(m)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
+            <Button variant="primary" onClick={() => void submitForApproval(m)}>Submit for approval</Button>
+          </div>)}
+        </div>}
+      <Pager page={mPage} pageSize={mPageSize} total={mTotal} count={materials.length} totalPages={mTotalPages} onPage={setMPage} onPageSize={n => { setMPageSize(n); setMPage(1); }} />
     </Card>
   </div>;
 }

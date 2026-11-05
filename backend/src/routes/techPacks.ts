@@ -237,6 +237,28 @@ router.post("/:id/submit", async (req, res) => {
   }
 });
 
+// Manual status change from the Tech Pack page. Allows moving between the
+// workflow statuses without going through the approval actions.
+const PACK_STATUSES = ["Draft", "Submitted", "Pending Approval", "Changes Required", "Approved", "Released"];
+router.patch("/:id/status", async (req, res) => {
+  try {
+    const status = req.body?.status;
+    if (!PACK_STATUSES.includes(status)) return res.status(400).json({ error: `Status must be one of: ${PACK_STATUSES.join(", ")}.` });
+    const [cur] = await pool.query("SELECT id FROM tech_packs WHERE id = ?", [req.params.id]);
+    if (!cur.length) return res.status(404).json({ error: "Tech pack not found." });
+    // Clearing the release stamp if moved out of Released keeps the record consistent.
+    if (status === "Released") {
+      await pool.execute("UPDATE tech_packs SET status='Released', released_at=CURRENT_TIMESTAMP WHERE id=?", [req.params.id]);
+    } else {
+      await pool.execute("UPDATE tech_packs SET status=?, released_at=NULL, released_by=NULL WHERE id=?", [status, req.params.id]);
+    }
+    res.json(await loadOne(req.params.id));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not update status." });
+  }
+});
+
 // Role-based approval, same contract as the NPD, material and tech specification routes.
 router.patch("/:id/approval", requireAuth, async (req, res) => {
   try {
