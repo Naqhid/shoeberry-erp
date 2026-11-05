@@ -9,6 +9,9 @@ import npdRequestsRouter from "./routes/npdRequests.js";
 import materialRequestsRouter from "./routes/materialRequests.js";
 import stylesRouter from "./routes/styles.js";
 import sampleMaterialsRouter from "./routes/sampleMaterials.js";
+import sampleProductionRouter from "./routes/sampleProduction.js";
+import testingQcRouter from "./routes/testingQc.js";
+import customerFeedbackRouter from "./routes/customerFeedback.js";
 import samplePlanningRouter from "./routes/samplePlanning.js";
 import techSpecificationsRouter from "./routes/techSpecifications.js";
 import bomRouter from "./routes/bom.js";
@@ -59,6 +62,15 @@ app.use("/api/styles", stylesRouter);
 
 // Sample materials: material records with swatch image (BLOB).
 app.use("/api/sample-materials", sampleMaterialsRouter);
+
+// Sample production: production entries per sample plan.
+app.use("/api/sample-production", sampleProductionRouter);
+
+// Testing & QC: QC results per sample reference + test standard.
+app.use("/api/testing-qc", testingQcRouter);
+
+// Customer Feedback: review records per submitted sample.
+app.use("/api/customer-feedback", customerFeedbackRouter);
 
 // Sample planning: plans per NPD request + style with ordered activities.
 app.use("/api/sample-planning", samplePlanningRouter);

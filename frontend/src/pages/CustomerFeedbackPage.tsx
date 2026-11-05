@@ -1,8 +1,194 @@
-import { useState } from "react";
-import { Activity, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Download, Filter, Plus, Search, TrendingUp } from "lucide-react";
-import { Badge, Button, Card, Field, Table } from "../components/PageUI";
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { MessageSquare, Trash2 } from "lucide-react";
+import { Badge, Button, Card } from "../components/PageUI";
+import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
-const sampleProjects=[{id:"FW-26041",npd:"NPD-2026-041",style:"Urban Runner",customer:"Northstar Sports",owner:"Priya S.",stage:"Proto 1",status:"In Progress",due:"14 Oct 2026",progress:48},{id:"FW-26042",npd:"NPD-2026-042",style:"Classic Court",customer:"Westbridge",owner:"Arun K.",stage:"Tech Pack",status:"Pending Approval",due:"12 Oct 2026",progress:75},{id:"FW-26043",npd:"NPD-2026-043",style:"Trail Flex",customer:"Northstar Sports",owner:"Meena R.",stage:"Material Development",status:"Overdue",due:"08 Oct 2026",progress:32},{id:"FW-26044",npd:"NPD-2026-044",style:"Everyday Loafer",customer:"EuroWalk",owner:"Rahul P.",stage:"Fit Sample",status:"On Track",due:"18 Oct 2026",progress:62}];
-const tone=(s:string):"green"|"amber"|"red"|"blue"|"gray"=>s==="Approved"||s==="Completed"||s==="On Track"?"green":s==="Overdue"||s==="Rejected"||s==="Failed"?"red":s==="Pending Approval"||s==="Pending"||s==="Not Started"?"amber":s==="In Progress"||s==="Under Evaluation"?"blue":"gray";
-export default function CustomerFeedbackPage(){const toast=useToast();const [filter,setFilter]=useState("");const [tab,setTab]=useState("All");const rows=sampleProjects.filter(p=>(!filter||Object.values(p).join(" ").toLowerCase().includes(filter.toLowerCase()))&&(tab==="All"||p.status===tab));
-return <div className="space-y-5"><div className="grid gap-4 sm:grid-cols-3">{[["Total records","40","Reference data"],["In progress","5","Active workflow"],["Awaiting action","2","Needs review"]].map(([a,b,c])=><div key={a} className="rounded-xl border border-[#dce4ec] bg-white p-4"><div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div></div>)}</div><Card title={"Customer review log"} action={<div className="flex gap-2"><Button onClick={()=>toast("Export prepared for download","success")}><Download size={13} className="mr-1 inline"/> Export</Button><Button variant="primary" onClick={()=>toast("New record form opened","info")}><Plus size={13} className="mr-1 inline"/> New record</Button></div>}><div className="mb-4 flex flex-wrap gap-2"><label className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-[#dce4ec] px-3 py-2"><Search size={14} className="text-[#718096]"/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search records..." className="w-full text-xs outline-none"/></label><Button onClick={()=>setTab(tab==="All"?"Active":"All")}><Filter size={13} className="mr-1 inline"/> {tab==="All"?"All records":"Active only"}</Button></div><Table headers={["Reference", "Style", "Feedback type", "Customer comment", "Owner", "Status"]} rows={[["FB-026", "Urban Runner", "Fit", "Toe box slightly narrow", "Priya S.", "In Progress"], ["FB-027", "Classic Court", "Appearance", "Approve upper colour", "Arun K.", "Approved"], ["FB-028", "Trail Flex", "Performance", "Need additional wet grip", "Meena R.", "Pending"]].filter(r=>!filter||r.join(" ").toLowerCase().includes(filter.toLowerCase())).filter(r=>tab==="All"||!r.includes("Pending")).map((r,i)=>r.map((v,j)=>j===r.length-1?<Badge tone={tone(String(v))}>{String(v)}</Badge>:v))}/></Card><div className="grid gap-5 lg:grid-cols-2"><Card title="Workflow summary"><div className="space-y-3">{[["Completed",68,"green"],["In progress",22,"blue"],["Pending review",10,"amber"]].map(([label,val,col])=><div key={String(label)}><div className="mb-1.5 flex justify-between text-[11px]"><span>{label}</span><b>{val}%</b></div><div className="h-2 rounded-full bg-[#edf1f5]"><div className="h-2 rounded-full" style={{width:`${val}%`,background:col==="green"?"#27805b":col==="amber"?"#e6b86b":"#527da4"}}/></div></div>)}</div></Card><Card title="Recent activity"><div className="space-y-4">{["Updated by Priya S. · Today, 10:42","Review assigned to PED Manager · Today, 09:15","Record created by Arun K. · Yesterday"].map((v,i)=><div key={v} className="flex gap-3"><span className="mt-1 h-2 w-2 rounded-full bg-[#527da4]"/><div className="text-xs text-[#52657a]">{v}<div className="mt-1 text-[10px] text-[#8a98a9]">{i===0?"Latest change":"Workflow activity"}</div></div></div>)}</div></Card></div></div>}
+
+type Tone = "green" | "amber" | "red" | "blue" | "gray";
+type SampleOpt = { id: number; label: string; sampleReference: string };
+type Feedback = { id: number; productionEntryId: number | null; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string; updatedAt?: string };
+type FeedbackForm = { id: number | null; productionEntryId: string; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string };
+
+const DECISIONS = ["Approved", "Under review", "Rejected / revision required"];
+const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
+const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
+const tone = (s: string): Tone => s === "Approved" ? "green" : s === "Rejected / revision required" ? "red" : "amber";
+const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
+const makeForm = (): FeedbackForm => ({ id: null, productionEntryId: "", sampleReference: "", decision: "Under review", feedbackDetails: "", followUpOwner: "" });
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
+}
+
+export default function CustomerFeedbackPage() {
+  const toast = useToast();
+  const [form, setForm] = useState<FeedbackForm>(makeForm);
+  const [samples, setSamples] = useState<SampleOpt[]>([]);
+  const [owners, setOwners] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const [items, setItems] = useState<Feedback[]>([]);
+  const [summary, setSummary] = useState<{ total: number; approved: number; underReview: number; rejected: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+  const [totalPages, setTotalPages] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  const set = <K extends keyof FeedbackForm>(k: K, v: FeedbackForm[K]) => setForm(o => ({ ...o, [k]: v }));
+
+  useEffect(() => {
+    fetch("/api/customer-feedback/options").then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => { setSamples(Array.isArray(d.samples) ? d.samples : []); setOwners(Array.isArray(d.owners) ? d.owners : []); })
+      .catch(() => { setSamples([]); setOwners([]); });
+  }, []);
+
+  const loadSummary = useCallback(() => {
+    fetch("/api/customer-feedback/summary").then(r => (r.ok ? r.json() : Promise.reject())).then(setSummary).catch(() => setSummary(null));
+  }, []);
+
+  const loadItems = useCallback(() => {
+    setLoading(true);
+    const q = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+    if (search) q.set("search", search);
+    fetch(`/api/customer-feedback?${q}`)
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load feedback (${r.status})`))))
+      .then(d => { setItems(rowsOf<Feedback>(d)); setTotalPages(d.pagination?.totalPages || 1); setTotal(d.pagination?.total ?? 0); })
+      .catch((e: Error) => { setItems([]); setTotalPages(1); setTotal(0); toast(e.message, "error"); })
+      .finally(() => setLoading(false));
+  }, [page, pageSize, search, toast]);
+
+  useEffect(() => { loadItems(); }, [loadItems]);
+  useEffect(() => { loadSummary(); }, [loadSummary]);
+
+  function pickSample(value: string) {
+    const s = samples.find(x => String(x.id) === value);
+    setForm(o => ({ ...o, productionEntryId: value, sampleReference: s ? s.sampleReference : "" }));
+  }
+
+  function newFeedback() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function openFeedback(f: Feedback) {
+    setForm({ id: f.id, productionEntryId: f.productionEntryId ? String(f.productionEntryId) : "", sampleReference: f.sampleReference, decision: f.decision, feedbackDetails: f.feedbackDetails, followUpOwner: f.followUpOwner });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveFeedback(e?: FormEvent) {
+    e?.preventDefault();
+    if (!form.sampleReference.trim()) { toast("Select the submitted sample.", "error"); return; }
+    setBusy(true);
+    try {
+      const isEdit = Boolean(form.id);
+      const body = {
+        productionEntryId: form.productionEntryId ? Number(form.productionEntryId) : null,
+        sampleReference: form.sampleReference, decision: form.decision, feedbackDetails: form.feedbackDetails, followUpOwner: form.followUpOwner,
+      };
+      const r = await fetch(isEdit ? `/api/customer-feedback/${form.id}` : "/api/customer-feedback", {
+        method: isEdit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const saved = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(saved.error || `Save failed (${r.status})`);
+      toast(isEdit ? "Feedback updated." : "Feedback saved.");
+      setForm(makeForm());
+      if (!isEdit && page !== 1) setPage(1); else loadItems();
+      loadSummary();
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not save feedback.", "error"); }
+    finally { setBusy(false); }
+  }
+
+  async function changeDecision(f: Feedback, decision: string) {
+    try {
+      const r = await fetch(`/api/customer-feedback/${f.id}/decision`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Update failed");
+      setItems(old => old.map(x => (x.id === f.id ? { ...x, decision } : x)));
+      if (form.id === f.id) set("decision", decision);
+      loadSummary();
+      toast(`${f.sampleReference} · ${decision}.`);
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not update decision.", "error"); }
+  }
+
+  async function removeFeedback(f: Feedback) {
+    if (!window.confirm(`Delete feedback for ${f.sampleReference}?`)) return;
+    try {
+      const r = await fetch(`/api/customer-feedback/${f.id}`, { method: "DELETE" });
+      if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
+      toast("Feedback deleted."); if (form.id === f.id) newFeedback(); loadItems(); loadSummary();
+    } catch (err) { toast(err instanceof Error ? err.message : "Could not delete feedback.", "error"); }
+  }
+
+  const cards: [string, string | number, string][] = [
+    ["Total feedback", summary?.total ?? "…", "Review records"],
+    ["Approved", summary?.approved ?? "…", "Customer sign-off"],
+    ["Under review / rejected", summary ? summary.underReview + summary.rejected : "…", "Needs follow-up"],
+  ];
+
+  return <div className="space-y-5 text-[#243447]">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="text-[11px] text-[#718096]">{form.id ? <>Editing feedback · <span className="font-semibold text-[#527da4]">{form.sampleReference || "—"}</span></> : "New customer feedback (unsaved)"}</div>
+      <Button variant="primary" onClick={newFeedback}>＋ New Customer Feedback</Button>
+    </div>
+
+    <div className="grid gap-4 sm:grid-cols-3">
+      {cards.map(([a, b, c]) => <div key={a} className="rounded-xl border border-[#dce4ec] bg-white p-4">
+        <div className="text-[10px] text-[#718096]">{a}</div><div className="mt-1 text-2xl font-bold text-[#142b45]">{b}</div><div className="mt-1 text-[10px] text-[#718096]">{c}</div>
+      </div>)}
+    </div>
+
+    <Card title="Customer feedback & sample review">
+      <form onSubmit={saveFeedback}>
+        <Field label="Sample submitted">
+          <select className={inputClass} value={form.productionEntryId} onChange={e => pickSample(e.target.value)} required>
+            <option value="">{samples.length ? "Select submitted sample" : "No submitted samples — add one in Sample Production"}</option>
+            {samples.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </Field>
+
+        <div className="mt-3">
+          <span className={labelClass}>Customer decision</span>
+          <div className="space-y-2">
+            {DECISIONS.map(d => <label key={d} className="flex cursor-pointer items-center gap-2 text-[12px] text-[#34465a]">
+              <input type="radio" name="cf-decision" checked={form.decision === d} onChange={() => set("decision", d)} className="h-4 w-4 accent-[#527da4]" />{d}
+            </label>)}
+          </div>
+        </div>
+
+        <div className="mt-3"><Field label="Feedback details"><textarea rows={3} className={inputClass} value={form.feedbackDetails} onChange={e => set("feedbackDetails", e.target.value)} placeholder="Fit, appearance, colour, construction, pricing or customer comments" /></Field></div>
+
+        <div className="mt-3"><Field label="Follow-up owner">
+          <select className={inputClass} value={form.followUpOwner} onChange={e => set("followUpOwner", e.target.value)}>
+            <option value="">{owners.length ? "Select follow-up owner" : "No users in master data"}</option>
+            {form.followUpOwner && !owners.includes(form.followUpOwner) && <option>{form.followUpOwner}</option>}
+            {owners.map(o => <option key={o}>{o}</option>)}
+          </select>
+        </Field></div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="primary" type="submit" disabled={busy}><MessageSquare size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update feedback" : "Save feedback"}</Button>
+          {form.id && <Button onClick={newFeedback}>Cancel edit</Button>}
+        </div>
+      </form>
+    </Card>
+
+    <Card title="Customer review log">
+      <div className="mb-4 flex flex-wrap gap-2">
+        <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by sample, decision, owner or comment..." className="min-w-48 flex-1 rounded-lg border border-[#dce4ec] px-3 py-2 text-xs outline-none" />
+      </div>
+      {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading feedback…</div>
+      : items.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No customer feedback yet. Record one using the form above.</div>
+      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[720px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample</th><th className="px-4 py-3">Feedback details</th><th className="px-4 py-3">Follow-up owner</th><th className="px-4 py-3">Decision</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+          <tbody>{items.map(f => <tr key={f.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${f.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
+            <td className="px-4 py-3 font-semibold text-[#243447]">{f.sampleReference}</td>
+            <td className="max-w-xs truncate px-4 py-3 text-[#718096]">{f.feedbackDetails || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{f.followUpOwner || "—"}</td>
+            <td className="px-4 py-3"><select value={f.decision} onChange={e => void changeDecision(f, e.target.value)} className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${tone(f.decision) === "green" ? "bg-emerald-50 text-emerald-700" : tone(f.decision) === "red" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>{DECISIONS.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
+            <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
+              <button onClick={() => openFeedback(f)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
+              <button onClick={() => void removeFeedback(f)} title="Delete" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600"><Trash2 size={13} /></button></div></td>
+          </tr>)}</tbody>
+        </table></div>}
+      <Pager page={page} pageSize={pageSize} total={total} count={items.length} totalPages={totalPages} onPage={setPage} onPageSize={n => { setPageSize(n); setPage(1); }} />
+    </Card>
+  </div>;
+}
