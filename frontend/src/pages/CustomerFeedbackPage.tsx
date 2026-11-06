@@ -4,10 +4,16 @@ import { MessageSquare, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
-type SampleOpt = { id: number; label: string; sampleReference: string };
-type Feedback = { id: number; productionEntryId: number | null; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string; updatedAt?: string };
+// Sample production details carried by each submitted sample and each feedback row.
+type SampleInfo = {
+  sampleOrder: string; sampleRevision: number | null; stage: string; customer: string; size: string;
+  producedQty: number | null; npdRequestId: string; styleNumber: string; styleName: string;
+};
+type SampleOpt = SampleInfo & { id: number; label: string; sampleReference: string };
+type Feedback = SampleInfo & { id: number; productionEntryId: number | null; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string; updatedAt?: string };
 type FeedbackForm = { id: number | null; productionEntryId: string; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string };
 
 const DECISIONS = ["Approved", "Under review", "Rejected / revision required"];
@@ -62,6 +68,8 @@ export default function CustomerFeedbackPage() {
 
   useEffect(() => { loadItems(); }, [loadItems]);
   useEffect(() => { loadSummary(); }, [loadSummary]);
+
+  const selected = samples.find(s => String(s.id) === form.productionEntryId) || null;
 
   function pickSample(value: string) {
     const s = samples.find(x => String(x.id) === value);
@@ -138,11 +146,21 @@ export default function CustomerFeedbackPage() {
     <Card title="Customer feedback & sample review">
       <form onSubmit={saveFeedback}>
         <Field label="Sample submitted">
-          <select className={inputClass} value={form.productionEntryId} onChange={e => pickSample(e.target.value)} required>
-            <option value="">{samples.length ? "Select submitted sample" : "No submitted samples — add one in Sample Production"}</option>
-            {samples.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
+          <SearchSelect className={inputClass} value={form.productionEntryId} onChange={pickSample}
+            options={samples.map(s => ({ value: String(s.id), label: s.label }))}
+            placeholder={samples.length ? "Select submitted sample" : "No submitted samples — add one in Sample Production"} />
         </Field>
+
+        {/* Read-only details brought in from the selected sample production entry. */}
+        <div className="mt-3 grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Field label="Customer"><input className={inputClass} disabled value={selected?.customer || ""} placeholder="From sample production" /></Field>
+          <Field label="Style"><input className={inputClass} disabled value={selected ? `${selected.styleNumber} · ${selected.styleName}` : ""} placeholder="From sample production" /></Field>
+          <Field label="NPD request number"><input className={inputClass} disabled value={selected?.npdRequestId || ""} placeholder="From sample production" /></Field>
+          <Field label="Sample order · revision"><input className={inputClass} disabled value={selected ? `${selected.sampleOrder || "—"} · Rev ${selected.sampleRevision ?? 1}` : ""} placeholder="From sample production" /></Field>
+          <Field label="Stage"><input className={inputClass} disabled value={selected?.stage || ""} placeholder="From sample production" /></Field>
+          <Field label="Size"><input className={inputClass} disabled value={selected?.size || ""} placeholder="From sample production" /></Field>
+          <Field label="Produced quantity (pairs)"><input className={inputClass} disabled value={selected?.producedQty != null ? String(selected.producedQty) : ""} placeholder="From sample production" /></Field>
+        </div>
 
         <div className="mt-3">
           <span className={labelClass}>Customer decision</span>
@@ -176,11 +194,14 @@ export default function CustomerFeedbackPage() {
       </div>
       {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading feedback…</div>
       : items.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No customer feedback yet. Record one using the form above.</div>
-      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[720px] text-left text-xs">
-          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample</th><th className="px-4 py-3">Feedback details</th><th className="px-4 py-3">Follow-up owner</th><th className="px-4 py-3">Decision</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[1000px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Style · NPD</th><th className="px-4 py-3">Size</th><th className="px-4 py-3">Feedback details</th><th className="px-4 py-3">Follow-up owner</th><th className="px-4 py-3">Decision</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>{items.map(f => <tr key={f.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${f.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
-            <td className="px-4 py-3 font-semibold text-[#243447]">{f.sampleReference}</td>
-            <td className="max-w-xs truncate px-4 py-3 text-[#718096]">{f.feedbackDetails || "—"}</td>
+            <td className="px-4 py-3 font-semibold text-[#243447]">{f.sampleReference}{f.sampleRevision ? <span className="ml-1 font-normal text-[#8795a5]">Rev {f.sampleRevision}</span> : null}</td>
+            <td className="px-4 py-3 text-[#34465a]">{f.customer || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{f.styleNumber ? `${f.styleNumber} · ${f.npdRequestId}` : "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{f.size || "—"}</td>
+            <td className="max-w-[200px] truncate px-4 py-3 text-[#718096]">{f.feedbackDetails || "—"}</td>
             <td className="px-4 py-3 text-[#34465a]">{f.followUpOwner || "—"}</td>
             <td className="px-4 py-3"><select value={f.decision} onChange={e => void changeDecision(f, e.target.value)} className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${tone(f.decision) === "green" ? "bg-emerald-50 text-emerald-700" : tone(f.decision) === "red" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>{DECISIONS.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
             <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">

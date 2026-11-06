@@ -7,15 +7,21 @@ import SearchSelect from "../components/SearchSelect";
 import { useToast } from "../components/ToastProvider";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
-type Result = { id: number; sampleReference: string; testStandard: string; result: string; observations: string; updatedAt?: string };
-type ResultForm = { id: number | null; sampleReference: string; testStandard: string; result: string; observations: string };
+type Result = {
+  id: number; sampleProductionId: number | null; sampleOrder: string; sampleRevision: number | null; customer: string; styleNumber: string; styleName: string;
+  npdRequestId: string; producedQty: number | null; size: string;
+  sampleReference: string; revision: number; testStandard: string; result: string; observations: string; updatedAt?: string;
+};
+type ResultForm = { id: number | null; revision: number | null; sampleProductionId: string; sampleReference: string; testStandard: string; result: string; observations: string };
+// A sample production entry (sample order) to test against.
+type SampleOrder = { id: number; sampleOrder: string; revision: number; npdRequestId: string; styleNumber: string; styleName: string; customer: string; size: string; producedPairs: number };
 
 const RESULTS = ["Pass", "Pending test", "Fail / rework required"];
 const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
 const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
 const tone = (s: string): Tone => s === "Pass" ? "green" : s === "Fail / rework required" ? "red" : "amber";
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
-const makeForm = (): ResultForm => ({ id: null, sampleReference: "", testStandard: "", result: "Pending test", observations: "" });
+const makeForm = (): ResultForm => ({ id: null, revision: null, sampleProductionId: "", sampleReference: "", testStandard: "", result: "Pending test", observations: "" });
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
@@ -37,6 +43,21 @@ export default function TestingQCPage() {
   const [total, setTotal] = useState(0);
 
   const set = <K extends keyof ResultForm>(k: K, v: ResultForm[K]) => setForm(o => ({ ...o, [k]: v }));
+
+  // Sample orders come from Sample Production; picking one brings in customer, style, NPD, qty and size.
+  const [orders, setOrders] = useState<SampleOrder[]>([]);
+  useEffect(() => {
+    fetch("/api/sample-production?page=1&limit=100")
+      .then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => setOrders(rowsOf<SampleOrder>(d)))
+      .catch(() => setOrders([]));
+  }, []);
+  const orderOptions = orders.map(o => ({ value: String(o.id), label: `${o.sampleOrder || "—"} · Rev ${o.revision} · ${o.npdRequestId} · ${o.styleNumber}` }));
+  const selectedOrder = orders.find(o => String(o.id) === form.sampleProductionId) || null;
+  function pickOrder(value: string) {
+    const o = orders.find(x => String(x.id) === value);
+    setForm(f => ({ ...f, sampleProductionId: value, sampleReference: o ? (o.sampleOrder || `${o.npdRequestId} Rev ${o.revision}`) : "" }));
+  }
 
   // Test standards come from master data.
   useEffect(() => {
@@ -65,22 +86,24 @@ export default function TestingQCPage() {
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
   function newResult() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
-  function openResult(r: Result) { setForm({ id: r.id, sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function openResult(r: Result) { setForm({ id: r.id, revision: r.revision, sampleProductionId: r.sampleProductionId ? String(r.sampleProductionId) : "", sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
   async function recordResult(e?: FormEvent) {
     e?.preventDefault();
-    if (!form.sampleReference.trim()) { toast("Sample reference is required.", "error"); return; }
+    if (!form.sampleProductionId && !form.sampleReference.trim()) { toast("Select a sample order number.", "error"); return; }
     setBusy(true);
     try {
-      const isEdit = Boolean(form.id);
-      const r = await fetch(isEdit ? `/api/testing-qc/${form.id}` : "/api/testing-qc", {
-        method: isEdit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form),
+      // Saving never overwrites: every save creates a new record and the server assigns
+      // the next revision for the selected sample order (Revision 1, 2, 3...).
+      const wasOpen = Boolean(form.id);
+      const r = await fetch("/api/testing-qc", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form),
       });
       const saved = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(saved.error || `Save failed (${r.status})`);
-      toast(isEdit ? "QC result updated." : "QC result recorded.");
+      toast(`${wasOpen ? "New QC revision recorded" : "QC result recorded"} · ${saved.sampleOrder || saved.sampleReference} Revision ${saved.revision}.`);
       setForm(makeForm());
-      if (!isEdit && page !== 1) setPage(1); else loadResults();
+      if (page !== 1) setPage(1); else loadResults();
       loadSummary();
     } catch (err) { toast(err instanceof Error ? err.message : "Could not record QC result.", "error"); }
     finally { setBusy(false); }
@@ -127,10 +150,20 @@ export default function TestingQCPage() {
     <Card title="Sample testing & quality">
       <form onSubmit={recordResult}>
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-          <Field label="Sample reference"><input className={inputClass} value={form.sampleReference} onChange={e => set("sampleReference", e.target.value)} placeholder="e.g. SMP-26041-01" required /></Field>
+          <Field label="Sample order number (from Sample Production)">
+            <SearchSelect className={inputClass} value={form.sampleProductionId} onChange={pickOrder} options={orderOptions}
+              placeholder={orders.length ? "Select sample order" : form.sampleReference || "No sample production entries yet"} />
+          </Field>
           <Field label="Test standard">
             <SearchSelect className={inputClass} master="Test Standard" value={form.testStandard} onChange={v => set("testStandard", v)} options={standards} placeholder={standards.length ? "Select test standard" : "No test standards in master data"} />
           </Field>
+          {/* Read-only details brought in from the selected sample order. */}
+          <Field label="Customer"><input className={inputClass} disabled value={selectedOrder?.customer || ""} placeholder="From sample order" /></Field>
+          <Field label="Style"><input className={inputClass} disabled value={selectedOrder ? `${selectedOrder.styleNumber} · ${selectedOrder.styleName}` : ""} placeholder="From sample order" /></Field>
+          <Field label="NPD request number"><input className={inputClass} disabled value={selectedOrder?.npdRequestId || ""} placeholder="From sample order" /></Field>
+          <Field label="Produced quantity (pairs)"><input className={inputClass} disabled value={selectedOrder ? String(selectedOrder.producedPairs) : ""} placeholder="From sample order" /></Field>
+          <Field label="Size"><input className={inputClass} disabled value={selectedOrder?.size || ""} placeholder="From sample order" /></Field>
+          <Field label="QC revision"><input className={inputClass} disabled value={form.revision ? `Revision ${form.revision}` : "Assigned on save"} title="Each save for the same sample order creates the next revision" /></Field>
         </div>
 
         <div className="mt-3">
@@ -145,7 +178,7 @@ export default function TestingQCPage() {
         <div className="mt-3"><Field label="Test observations"><textarea rows={3} className={inputClass} value={form.observations} onChange={e => set("observations", e.target.value)} placeholder="Record measured values, acceptance limits and defects" /></Field></div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" type="submit" disabled={busy}><ClipboardCheck size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update QC result" : "Record QC result"}</Button>
+          <Button variant="primary" type="submit" disabled={busy}><ClipboardCheck size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Save as new revision" : "Record QC result"}</Button>
           {form.id && <Button onClick={newResult}>Cancel edit</Button>}
         </div>
       </form>
@@ -157,12 +190,17 @@ export default function TestingQCPage() {
       </div>
       {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading QC results…</div>
       : results.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No QC results yet. Record one using the form above.</div>
-      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[720px] text-left text-xs">
-          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample reference</th><th className="px-4 py-3">Test standard</th><th className="px-4 py-3">Observations</th><th className="px-4 py-3">Result</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[1080px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample order</th><th className="px-4 py-3">QC rev</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Style · NPD</th><th className="px-4 py-3">Qty</th><th className="px-4 py-3">Size</th><th className="px-4 py-3">Test standard</th><th className="px-4 py-3">Observations</th><th className="px-4 py-3">Result</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>{results.map(r => <tr key={r.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${r.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
-            <td className="px-4 py-3 font-semibold text-[#243447]">{r.sampleReference}</td>
+            <td className="px-4 py-3 font-semibold text-[#243447]">{r.sampleOrder || r.sampleReference}{r.sampleRevision ? <span className="ml-1 font-normal text-[#8795a5]">Rev {r.sampleRevision}</span> : null}</td>
+            <td className="px-4 py-3 text-[#34465a]">{r.revision}</td>
+            <td className="px-4 py-3 text-[#34465a]">{r.customer || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{r.styleNumber ? `${r.styleNumber} · ${r.npdRequestId}` : "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{r.producedQty ?? "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{r.size || "—"}</td>
             <td className="px-4 py-3 text-[#34465a]">{r.testStandard || "—"}</td>
-            <td className="max-w-xs truncate px-4 py-3 text-[#718096]">{r.observations || "—"}</td>
+            <td className="max-w-[200px] truncate px-4 py-3 text-[#718096]">{r.observations || "—"}</td>
             <td className="px-4 py-3"><select value={r.result} onChange={e => void changeResult(r, e.target.value)} className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${tone(r.result) === "green" ? "bg-emerald-50 text-emerald-700" : tone(r.result) === "red" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>{RESULTS.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
             <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
               <button onClick={() => openResult(r)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>

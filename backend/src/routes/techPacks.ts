@@ -27,7 +27,7 @@ const parseJson = (value, fallback) => {
 };
 
 // The PDF itself (pdf_data) is never selected here, only its size.
-const SELECT = `SELECT p.id, p.style_id, p.revision, p.tech_spec_id, p.prepared_by, p.revision_notes, p.status, p.pdf_name,
+const SELECT = `SELECT p.id, p.style_id, p.customer, s.brand AS style_brand, p.revision, p.tech_spec_id, p.prepared_by, p.revision_notes, p.status, p.pdf_name,
   OCTET_LENGTH(p.pdf_data) AS pdf_size, p.approval_comment, p.approvals, p.released_at, p.released_by,
   p.created_at, p.updated_at, s.style_number, s.style_name, ts.revision AS spec_revision
   FROM tech_packs p
@@ -37,6 +37,8 @@ const SELECT = `SELECT p.id, p.style_id, p.revision, p.tech_spec_id, p.prepared_
 const shape = (row) => ({
   id: Number(row.id),
   styleId: Number(row.style_id),
+  // Falls back to the style's brand for packs saved before the customer field existed.
+  customer: row.customer || row.style_brand || "",
   styleNumber: row.style_number,
   styleName: row.style_name,
   revision: Number(row.revision),
@@ -76,8 +78,8 @@ router.get("/", async (req, res) => {
     if (req.query.styleId) { conds.push("p.style_id = ?"); params.push(Number(req.query.styleId)); }
     const search = String(req.query.search || "").trim();
     if (search) {
-      conds.push("(s.style_number LIKE ? OR s.style_name LIKE ? OR p.status LIKE ? OR p.prepared_by LIKE ?)");
-      params.push(...Array(4).fill(`%${search}%`));
+      conds.push("(s.style_number LIKE ? OR s.style_name LIKE ? OR p.status LIKE ? OR p.prepared_by LIKE ? OR p.customer LIKE ?)");
+      params.push(...Array(5).fill(`%${search}%`));
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
@@ -176,9 +178,9 @@ router.post("/", upload.single("pdf"), async (req, res) => {
     if (file && !isPdf(file.buffer)) return res.status(400).json({ error: "The uploaded file is not a valid PDF." });
     const specId = await latestApprovedSpecId(styleId);
     const [result] = await pool.execute(
-      `INSERT INTO tech_packs (style_id, revision, tech_spec_id, prepared_by, revision_notes, status, pdf_name, pdf_mime, pdf_data)
-       SELECT ?, COALESCE(MAX(revision), 0) + 1, ?, ?, ?, 'Draft', ?, ?, ? FROM tech_packs WHERE style_id = ?`,
-      [styleId, specId, b.preparedBy || "", b.revisionNotes || "",
+      `INSERT INTO tech_packs (style_id, customer, revision, tech_spec_id, prepared_by, revision_notes, status, pdf_name, pdf_mime, pdf_data)
+       SELECT ?, ?, COALESCE(MAX(revision), 0) + 1, ?, ?, ?, 'Draft', ?, ?, ? FROM tech_packs WHERE style_id = ?`,
+      [styleId, String(b.customer || "").trim(), specId, b.preparedBy || "", b.revisionNotes || "",
        file ? file.originalname : null, file ? file.mimetype : null, file ? file.buffer : null, styleId]
     );
     res.status(201).json(await loadOne(result.insertId));
@@ -202,8 +204,8 @@ router.put("/:id", upload.single("pdf"), async (req, res) => {
     const file = req.file;
     if (file && !isPdf(file.buffer)) return res.status(400).json({ error: "The uploaded file is not a valid PDF." });
     const b = req.body || {};
-    const sets = ["prepared_by=?", "revision_notes=?", "tech_spec_id=?"];
-    const params = [b.preparedBy || "", b.revisionNotes || "", await latestApprovedSpecId(cur[0].style_id)];
+    const sets = ["customer=?", "prepared_by=?", "revision_notes=?", "tech_spec_id=?"];
+    const params = [String(b.customer || "").trim(), b.preparedBy || "", b.revisionNotes || "", await latestApprovedSpecId(cur[0].style_id)];
     if (file) {
       sets.push("pdf_name=?", "pdf_mime=?", "pdf_data=?");
       params.push(file.originalname, file.mimetype, file.buffer);
@@ -304,7 +306,7 @@ router.post("/:id/release", requireAuth, async (req, res) => {
 // The new revision needs its own PDF and starts with blank revision notes.
 router.post("/:id/revisions", async (req, res) => {
   try {
-    const [rows] = await pool.query("SELECT style_id, status, prepared_by FROM tech_packs WHERE id = ?", [req.params.id]);
+    const [rows] = await pool.query("SELECT style_id, customer, status, prepared_by FROM tech_packs WHERE id = ?", [req.params.id]);
     if (!rows.length) return res.status(404).json({ error: "Tech pack not found." });
     const src = rows[0];
     if (!["Approved", "Released"].includes(src.status)) {
@@ -316,9 +318,9 @@ router.post("/:id/revisions", async (req, res) => {
     );
     if (open.length) return res.status(409).json({ error: `Revision ${pad(open[0].revision)} is already in progress for this style.` });
     const [result] = await pool.execute(
-      `INSERT INTO tech_packs (style_id, revision, tech_spec_id, prepared_by, revision_notes, status)
-       SELECT ?, COALESCE(MAX(revision), 0) + 1, ?, ?, '', 'Draft' FROM tech_packs WHERE style_id = ?`,
-      [src.style_id, await latestApprovedSpecId(src.style_id), src.prepared_by || "", src.style_id]
+      `INSERT INTO tech_packs (style_id, customer, revision, tech_spec_id, prepared_by, revision_notes, status)
+       SELECT ?, ?, COALESCE(MAX(revision), 0) + 1, ?, ?, '', 'Draft' FROM tech_packs WHERE style_id = ?`,
+      [src.style_id, src.customer || "", await latestApprovedSpecId(src.style_id), src.prepared_by || "", src.style_id]
     );
     res.status(201).json(await loadOne(result.insertId));
   } catch (error) {

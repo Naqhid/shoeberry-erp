@@ -26,7 +26,7 @@ const toInt = (v) => Math.max(0, Math.round(Number(v) || 0));
 
 // Joins the sample plan so the entry carries the inherited NPD / style / planned date.
 const SELECT = `SELECT e.*, p.sample_stage AS plan_stage, p.planned_completion_date,
-  n.request_code AS npd_request_id, s.id AS style_id, s.style_number, s.style_name
+  n.request_code AS npd_request_id, n.customer AS npd_customer, s.id AS style_id, s.style_number, s.style_name, s.size_range AS style_size
   FROM sample_production_entries e
   JOIN sample_plans p ON p.id = e.sample_plan_id
   JOIN npd_requests n ON n.id = p.npd_request_id
@@ -40,6 +40,10 @@ const shape = (row, photos = []) => ({
   styleNumber: row.style_number,
   styleName: row.style_name,
   sampleOrder: row.sample_order || "",
+  revision: Number(row.revision || 1),
+  // Older entries fall back to the NPD request's customer and the style's size range.
+  customer: row.customer || row.npd_customer || "",
+  size: row.size || row.style_size || "",
   stage: row.stage || row.plan_stage || "Proto 1",
   plannedPairs: Number(row.planned_pairs || 0),
   producedPairs: Number(row.produced_pairs || 0),
@@ -55,6 +59,8 @@ const shape = (row, photos = []) => ({
 const fields = (b) => [
   Number(b.samplePlanId),
   String(b.sampleOrder || "").trim(),
+  String(b.customer || "").trim(),
+  String(b.size || "").trim(),
   String(b.stage || "Proto 1").trim(),
   toInt(b.plannedPairs),
   toInt(b.producedPairs),
@@ -68,7 +74,7 @@ const fields = (b) => [
 router.get("/plans", async (_req, res) => {
   try {
     const [rows] = await pool.query(
-      `SELECT p.id, p.sample_stage, p.planned_completion_date, n.request_code, s.id AS style_id, s.style_number, s.style_name
+      `SELECT p.id, p.sample_stage, p.planned_completion_date, n.request_code, n.customer, s.id AS style_id, s.style_number, s.style_name, s.size_range
        FROM sample_plans p JOIN npd_requests n ON n.id = p.npd_request_id JOIN styles s ON s.id = p.style_id
        ORDER BY p.updated_at DESC LIMIT 500`
     );
@@ -78,6 +84,8 @@ router.get("/plans", async (_req, res) => {
       styleId: Number(r.style_id),
       styleNumber: r.style_number,
       styleName: r.style_name,
+      customer: r.customer || "",
+      sizeRange: r.size_range || "",
       stage: r.sample_stage,
       plannedCompletionDate: dateOnly(r.planned_completion_date),
       label: `${r.request_code} · ${r.style_number} · ${r.style_name}`,
@@ -110,8 +118,8 @@ router.get("/", async (req, res) => {
     const conds = [];
     const params = [];
     if (search) {
-      conds.push("(n.request_code LIKE ? OR s.style_number LIKE ? OR s.style_name LIKE ? OR e.sample_order LIKE ? OR e.status LIKE ?)");
-      params.push(...Array(5).fill(`%${search}%`));
+      conds.push("(n.request_code LIKE ? OR s.style_number LIKE ? OR s.style_name LIKE ? OR e.sample_order LIKE ? OR e.status LIKE ? OR e.customer LIKE ? OR e.size LIKE ?)");
+      params.push(...Array(7).fill(`%${search}%`));
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     const [countRows] = await pool.query(
@@ -177,12 +185,18 @@ router.post("/", async (req, res) => {
   try {
     const b = req.body || {};
     if (!Number(b.samplePlanId)) return res.status(400).json({ error: "Select a sample plan (NPD request + style)." });
+    // Each save for the same NPD request creates a new record with the next revision number.
     const [result] = await pool.execute(
       `INSERT INTO sample_production_entries
-       (sample_plan_id, sample_order, stage, planned_pairs, produced_pairs, sample_room_owner, actual_completion_date, remarks, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      fields(b)
+       (sample_plan_id, sample_order, customer, size, stage, planned_pairs, produced_pairs, sample_room_owner, actual_completion_date, remarks, status, revision)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(e.revision), 0) + 1
+       FROM sample_plans sp
+       LEFT JOIN sample_plans p2 ON p2.npd_request_id = sp.npd_request_id
+       LEFT JOIN sample_production_entries e ON e.sample_plan_id = p2.id
+       WHERE sp.id = ?`,
+      [...fields(b), Number(b.samplePlanId)]
     );
+    if (!result.affectedRows) return res.status(400).json({ error: "Selected sample plan does not exist." });
     res.status(201).json(await loadOne(result.insertId));
   } catch (error) {
     console.error(error);
@@ -195,7 +209,7 @@ router.put("/:id", async (req, res) => {
   try {
     const b = req.body || {};
     const [result] = await pool.execute(
-      `UPDATE sample_production_entries SET sample_plan_id=?, sample_order=?, stage=?, planned_pairs=?,
+      `UPDATE sample_production_entries SET sample_plan_id=?, sample_order=?, customer=?, size=?, stage=?, planned_pairs=?,
        produced_pairs=?, sample_room_owner=?, actual_completion_date=?, remarks=?, status=? WHERE id=?`,
       [...fields(b), req.params.id]
     );

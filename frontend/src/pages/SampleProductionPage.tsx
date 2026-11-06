@@ -4,17 +4,18 @@ import { ImagePlus, Save, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
-type Plan = { id: number; npdRequestId: string; styleId: number; styleNumber: string; styleName: string; stage: string; plannedCompletionDate: string; label: string };
+type Plan = { id: number; npdRequestId: string; styleId: number; styleNumber: string; styleName: string; customer: string; sizeRange: string; stage: string; plannedCompletionDate: string; label: string };
 type Photo = { id: number; fileName: string | null; url: string | null };
 type Entry = {
   id: number; samplePlanId: number; npdRequestId: string; styleNumber: string; styleName: string;
-  sampleOrder: string; stage: string; plannedPairs: number; producedPairs: number; sampleRoomOwner: string;
+  sampleOrder: string; revision: number; customer: string; size: string; stage: string; plannedPairs: number; producedPairs: number; sampleRoomOwner: string;
   plannedCompletionDate: string; actualCompletionDate: string; remarks: string; status: string; photos: Photo[];
 };
 type EntryForm = {
-  id: number | null; samplePlanId: string; sampleOrder: string; stage: string;
+  id: number | null; revision: number | null; samplePlanId: string; sampleOrder: string; customer: string; size: string; stage: string;
   plannedPairs: string; producedPairs: string; sampleRoomOwner: string; actualCompletionDate: string; remarks: string; status: string;
 };
 
@@ -26,7 +27,7 @@ const tone = (s: string): Tone =>
   s === "Completed" ? "green" : s === "Overdue" ? "red" : s === "Pending Approval" || s === "Not Started" ? "amber" : s === "In Progress" ? "blue" : "gray";
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
 const genOrder = () => `SMP-${String(Date.now()).slice(-6)}`;
-const makeForm = (): EntryForm => ({ id: null, samplePlanId: "", sampleOrder: genOrder(), stage: "Proto 1", plannedPairs: "", producedPairs: "", sampleRoomOwner: "", actualCompletionDate: "", remarks: "", status: "In Progress" });
+const makeForm = (): EntryForm => ({ id: null, revision: null, samplePlanId: "", sampleOrder: genOrder(), customer: "", size: "", stage: "Proto 1", plannedPairs: "", producedPairs: "", sampleRoomOwner: "", actualCompletionDate: "", remarks: "", status: "In Progress" });
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
@@ -50,8 +51,16 @@ export default function SampleProductionPage() {
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm(o => ({ ...o, [k]: v }));
   const selectedPlan = plans.find(p => String(p.id) === form.samplePlanId) || null;
 
+  const [customers, setCustomers] = useState<string[]>([]);
+  const [sizes, setSizes] = useState<string[]>([]);
   useEffect(() => {
     fetch("/api/sample-production/plans").then(r => (r.ok ? r.json() : Promise.reject())).then(d => setPlans(Array.isArray(d) ? d : [])).catch(() => setPlans([]));
+    const master = (endpoint: string, pick: (r: Record<string, unknown>) => string, apply: (v: string[]) => void) =>
+      fetch(`/api/masters/${endpoint}?page=1&limit=100&sort=id&direction=asc`).then(r => (r.ok ? r.json() : Promise.reject()))
+        .then(d => apply(rowsOf<Record<string, unknown>>(d).filter(r => (r.status ?? "Active") === "Active").map(pick).filter(Boolean)))
+        .catch(() => apply([]));
+    void master("plm_customer_brand", r => String(r.name ?? r.code ?? ""), setCustomers);
+    void master("plm_size_ranges", r => String(r.code ?? r.sizing_system ?? ""), setSizes);
   }, []);
 
   const loadEntries = useCallback(() => {
@@ -68,13 +77,14 @@ export default function SampleProductionPage() {
 
   function pickPlan(value: string) {
     const p = plans.find(x => String(x.id) === value);
-    setForm(o => ({ ...o, samplePlanId: value, stage: p ? p.stage : o.stage }));
+    // Customer comes from the NPD request and size from the style; both can still be changed.
+    setForm(o => ({ ...o, samplePlanId: value, stage: p ? p.stage : o.stage, customer: p?.customer || o.customer, size: p?.sizeRange || o.size }));
   }
 
   function newEntry() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function openEntry(e: Entry) {
     setForm({
-      id: e.id, samplePlanId: String(e.samplePlanId), sampleOrder: e.sampleOrder, stage: e.stage,
+      id: e.id, revision: e.revision, samplePlanId: String(e.samplePlanId), sampleOrder: e.sampleOrder, customer: e.customer, size: e.size, stage: e.stage,
       plannedPairs: String(e.plannedPairs), producedPairs: String(e.producedPairs), sampleRoomOwner: e.sampleRoomOwner,
       actualCompletionDate: e.actualCompletionDate, remarks: e.remarks, status: e.status,
     });
@@ -86,21 +96,23 @@ export default function SampleProductionPage() {
     if (!form.samplePlanId) { toast("Select an NPD request / style (sample plan) first.", "error"); return; }
     setBusy(true);
     try {
-      const isEdit = Boolean(form.id);
+      // Saving never overwrites: every save creates a new record, and the server assigns
+      // the next revision for the selected NPD request (Revision 1, 2, 3...).
+      const wasOpen = Boolean(form.id);
       const body = {
-        samplePlanId: Number(form.samplePlanId), sampleOrder: form.sampleOrder, stage: form.stage,
+        samplePlanId: Number(form.samplePlanId), sampleOrder: form.sampleOrder, customer: form.customer, size: form.size, stage: form.stage,
         plannedPairs: Number(form.plannedPairs) || 0, producedPairs: Number(form.producedPairs) || 0,
         sampleRoomOwner: form.sampleRoomOwner, actualCompletionDate: form.actualCompletionDate || null,
         remarks: form.remarks, status: form.status,
       };
-      const r = await fetch(isEdit ? `/api/sample-production/${form.id}` : "/api/sample-production", {
-        method: isEdit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      const r = await fetch("/api/sample-production", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       const saved = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(saved.error || `Save failed (${r.status})`);
-      set("id", saved.id);
-      toast(isEdit ? "Production entry updated." : "Production entry saved.");
-      if (!isEdit && page !== 1) setPage(1); else loadEntries();
+      setForm(o => ({ ...o, id: saved.id, revision: saved.revision }));
+      toast(`${wasOpen ? "New revision saved" : "Production entry saved"} · ${saved.npdRequestId} Revision ${saved.revision}.`);
+      if (page !== 1) setPage(1); else loadEntries();
     } catch (err) { toast(err instanceof Error ? err.message : "Could not save entry.", "error"); }
     finally { setBusy(false); }
   }
@@ -164,7 +176,16 @@ export default function SampleProductionPage() {
               {form.stage && !STAGES.includes(form.stage) && <option>{form.stage}</option>}
             </select>
           </Field>
+          <Field label="Customer">
+            <SearchSelect className={inputClass} master="Customer / Brand" value={form.customer} onChange={v => set("customer", v)} options={customers} placeholder={customers.length ? "Select customer" : "No customers in master data"} />
+          </Field>
+          <Field label="Size">
+            <SearchSelect className={inputClass} master="Size Range" value={form.size} onChange={v => set("size", v)} options={sizes} placeholder={sizes.length ? "Select size" : "No size ranges in master data"} />
+          </Field>
           <Field label="Sample order"><input className={inputClass} value={form.sampleOrder} onChange={e => set("sampleOrder", e.target.value)} /></Field>
+          <Field label="Revision">
+            <input className={inputClass} disabled value={form.revision ? `Revision ${form.revision}` : "Assigned on save"} title="Each save for the same NPD request creates the next revision" />
+          </Field>
           <Field label="Sample room owner"><input className={inputClass} value={form.sampleRoomOwner} onChange={e => set("sampleRoomOwner", e.target.value)} placeholder="e.g. Sample team" /></Field>
           <Field label="Planned pairs"><input type="number" min="0" className={inputClass} value={form.plannedPairs} onChange={e => set("plannedPairs", e.target.value)} placeholder="e.g. 3" /></Field>
           <Field label="Produced pairs"><input type="number" min="0" className={inputClass} value={form.producedPairs} onChange={e => set("producedPairs", e.target.value)} placeholder="e.g. 2" /></Field>
@@ -182,7 +203,7 @@ export default function SampleProductionPage() {
 
         <input ref={photoRef} type="file" accept="image/*" multiple className="hidden" onChange={e => { void attachPhotos(e.target.files); e.target.value = ""; }} />
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" type="submit" disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update production entry" : "Save production entry"}</Button>
+          <Button variant="primary" type="submit" disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Save as new revision" : "Save production entry"}</Button>
           <Button onClick={() => (form.id ? photoRef.current?.click() : toast("Save the entry first, then attach photos.", "error"))}><ImagePlus size={14} className="mr-1.5 inline" />Attach production photos</Button>
         </div>
       </form>
@@ -190,15 +211,18 @@ export default function SampleProductionPage() {
 
     <Card title="Saved production entries">
       <div className="mb-4 flex flex-wrap gap-2">
-        <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by NPD, style, order or status..." className="min-w-48 flex-1 rounded-lg border border-[#dce4ec] px-3 py-2 text-xs outline-none" />
+        <input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search by NPD, style, order, customer, size or status..." className="min-w-48 flex-1 rounded-lg border border-[#dce4ec] px-3 py-2 text-xs outline-none" />
       </div>
       {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading production entries…</div>
       : entries.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No production entries yet. Fill in the form above and save.</div>
-      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[820px] text-left text-xs">
-          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample order</th><th className="px-4 py-3">NPD · Style</th><th className="px-4 py-3">Stage</th><th className="px-4 py-3">Pairs</th><th className="px-4 py-3">Actual date</th><th className="px-4 py-3">Photos</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[1080px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample order</th><th className="px-4 py-3">Rev</th><th className="px-4 py-3">NPD · Style</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Size</th><th className="px-4 py-3">Stage</th><th className="px-4 py-3">Pairs</th><th className="px-4 py-3">Actual date</th><th className="px-4 py-3">Photos</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>{entries.map(en => <tr key={en.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${en.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
             <td className="px-4 py-3 font-semibold text-[#243447]">{en.sampleOrder || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{en.revision}</td>
             <td className="px-4 py-3 text-[#34465a]">{en.npdRequestId} · {en.styleNumber}</td>
+            <td className="px-4 py-3 text-[#34465a]">{en.customer || "—"}</td>
+            <td className="px-4 py-3 text-[#34465a]">{en.size || "—"}</td>
             <td className="px-4 py-3 text-[#34465a]">{en.stage}</td>
             <td className="px-4 py-3 text-[#34465a]">{en.producedPairs}/{en.plannedPairs}</td>
             <td className="px-4 py-3 text-[#718096]">{en.actualCompletionDate || "—"}</td>

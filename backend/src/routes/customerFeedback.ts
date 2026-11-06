@@ -5,9 +5,33 @@ import { pool } from "../db.js";
 const router = Router();
 const DECISIONS = ["Approved", "Under review", "Rejected / revision required"];
 
+// Details of a sample production entry, used for the sample selector and the review log.
+// Customer / size fall back to the NPD request customer and style size range for older entries.
+const SAMPLE_COLS = `e.sample_order, e.revision AS sp_revision, e.stage, e.produced_pairs,
+  COALESCE(NULLIF(e.customer, ''), n.customer) AS sp_customer, COALESCE(NULLIF(e.size, ''), s.size_range) AS sp_size,
+  n.request_code, s.style_number, s.style_name`;
+const SAMPLE_JOINS = `LEFT JOIN sample_plans p ON p.id = e.sample_plan_id
+  LEFT JOIN npd_requests n ON n.id = p.npd_request_id
+  LEFT JOIN styles s ON s.id = p.style_id`;
+const SELECT = `SELECT f.*, ${SAMPLE_COLS} FROM customer_feedback f
+  LEFT JOIN sample_production_entries e ON e.id = f.production_entry_id ${SAMPLE_JOINS}`;
+
+const sampleInfo = (row) => ({
+  sampleOrder: row.sample_order || "",
+  sampleRevision: row.sp_revision ? Number(row.sp_revision) : null,
+  stage: row.stage || "",
+  customer: row.sp_customer || "",
+  size: row.sp_size || "",
+  producedQty: row.produced_pairs == null ? null : Number(row.produced_pairs),
+  npdRequestId: row.request_code || "",
+  styleNumber: row.style_number || "",
+  styleName: row.style_name || "",
+});
+
 const shape = (row) => ({
   id: Number(row.id),
   productionEntryId: row.production_entry_id ? Number(row.production_entry_id) : null,
+  ...sampleInfo(row),
   sampleReference: row.sample_reference || "",
   decision: row.decision,
   feedbackDetails: row.feedback_details || "",
@@ -28,11 +52,8 @@ const fields = (b) => [
 router.get("/options", async (_req, res) => {
   try {
     const [entries] = await pool.query(
-      `SELECT e.id, e.sample_order, e.stage, n.request_code, s.style_number
-       FROM sample_production_entries e
-       JOIN sample_plans p ON p.id = e.sample_plan_id
-       JOIN npd_requests n ON n.id = p.npd_request_id
-       JOIN styles s ON s.id = p.style_id
+      `SELECT e.id, ${SAMPLE_COLS}
+       FROM sample_production_entries e ${SAMPLE_JOINS}
        ORDER BY e.updated_at DESC LIMIT 500`
     );
     let owners = [];
@@ -45,8 +66,9 @@ router.get("/options", async (_req, res) => {
     res.json({
       samples: entries.map(e => ({
         id: Number(e.id),
-        label: `${e.sample_order || e.request_code} · ${e.stage}`,
+        label: `${e.sample_order || e.request_code} · Rev ${e.sp_revision || 1} · ${e.stage} · ${e.style_number || ""}`,
         sampleReference: `${e.sample_order || e.request_code} · ${e.stage}`,
+        ...sampleInfo(e),
       })),
       owners,
     });
@@ -65,13 +87,13 @@ router.get("/", async (req, res) => {
     const params = [];
     let where = "";
     if (search) {
-      where = "WHERE sample_reference LIKE ? OR decision LIKE ? OR feedback_details LIKE ? OR follow_up_owner LIKE ?";
-      params.push(...Array(4).fill(`%${search}%`));
+      where = "WHERE f.sample_reference LIKE ? OR f.decision LIKE ? OR f.feedback_details LIKE ? OR f.follow_up_owner LIKE ? OR n.customer LIKE ? OR s.style_number LIKE ?";
+      params.push(...Array(6).fill(`%${search}%`));
     }
-    const [countRows] = await pool.query(`SELECT COUNT(*) AS total FROM customer_feedback ${where}`, params);
+    const [countRows] = await pool.query(`SELECT COUNT(*) AS total FROM customer_feedback f LEFT JOIN sample_production_entries e ON e.id = f.production_entry_id ${SAMPLE_JOINS} ${where}`, params);
     const total = Number(countRows[0]?.total || 0);
     const [rows] = await pool.query(
-      `SELECT * FROM customer_feedback ${where} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `${SELECT} ${where} ORDER BY f.updated_at DESC, f.id DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
     res.json({ data: rows.map(shape), pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) } });
@@ -100,7 +122,7 @@ router.get("/summary", async (_req, res) => {
 
 router.get("/:id", async (req, res) => {
   try {
-    const [rows] = await pool.query("SELECT * FROM customer_feedback WHERE id = ?", [req.params.id]);
+    const [rows] = await pool.query(`${SELECT} WHERE f.id = ?`, [req.params.id]);
     if (!rows.length) return res.status(404).json({ error: "Feedback not found." });
     res.json(shape(rows[0]));
   } catch (error) {
@@ -117,7 +139,7 @@ router.post("/", async (req, res) => {
       "INSERT INTO customer_feedback (production_entry_id, sample_reference, decision, feedback_details, follow_up_owner) VALUES (?, ?, ?, ?, ?)",
       fields(b)
     );
-    const [rows] = await pool.query("SELECT * FROM customer_feedback WHERE id = ?", [result.insertId]);
+    const [rows] = await pool.query(`${SELECT} WHERE f.id = ?`, [result.insertId]);
     res.status(201).json(shape(rows[0]));
   } catch (error) {
     console.error(error);
@@ -136,7 +158,7 @@ router.put("/:id", async (req, res) => {
       const [exists] = await pool.query("SELECT id FROM customer_feedback WHERE id=?", [req.params.id]);
       if (!exists.length) return res.status(404).json({ error: "Feedback not found." });
     }
-    const [rows] = await pool.query("SELECT * FROM customer_feedback WHERE id = ?", [req.params.id]);
+    const [rows] = await pool.query(`${SELECT} WHERE f.id = ?`, [req.params.id]);
     res.json(shape(rows[0]));
   } catch (error) {
     console.error(error);
@@ -150,7 +172,7 @@ router.patch("/:id/decision", async (req, res) => {
     if (!DECISIONS.includes(decision)) return res.status(400).json({ error: `Decision must be one of: ${DECISIONS.join(", ")}.` });
     const [r] = await pool.execute("UPDATE customer_feedback SET decision=? WHERE id=?", [decision, req.params.id]);
     if (!r.affectedRows) return res.status(404).json({ error: "Feedback not found." });
-    const [rows] = await pool.query("SELECT * FROM customer_feedback WHERE id = ?", [req.params.id]);
+    const [rows] = await pool.query(`${SELECT} WHERE f.id = ?`, [req.params.id]);
     res.json(shape(rows[0]));
   } catch (error) {
     console.error(error);

@@ -5,14 +5,15 @@ import { ImagePlus, Lock } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 import { authFetch, useAuth } from "../auth/AuthContext";
 import { defaultApprovalChain } from "../approvalChain";
 import type { ApprovalStep } from "../approvalChain";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
-type StyleOpt = { id: number; styleNumber: string; styleName: string };
+type StyleOpt = { id: number; styleNumber: string; styleName: string; brand?: string };
 type Pack = {
-  id: number; styleId: number; styleNumber: string; styleName: string; revision: number;
+  id: number; styleId: number; customer: string; styleNumber: string; styleName: string; revision: number;
   techSpecId: number | null; techSpecRevision: number | null; preparedBy: string; revisionNotes: string; status: string;
   pdfName: string | null; pdfSize: number; pdfUrl: string | null; approvals: ApprovalStep[]; approvalComment: string;
   releasedAt: string | null; releasedBy: string | null; updatedAt?: string;
@@ -34,7 +35,7 @@ const fmtDate = (v?: string | null) => { if (!v) return "—"; const d = new Dat
 const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
 const blankForm = (preparedBy: string): PackForm => ({
-  id: null, styleId: null, revision: 1, preparedBy, revisionNotes: "", status: "Draft", techSpecRevision: null,
+  id: null, styleId: null, customer: "", revision: 1, preparedBy, revisionNotes: "", status: "Draft", techSpecRevision: null,
   pdfName: null, pdfSize: 0, pdfUrl: null, approvals: [], releasedAt: null, releasedBy: null,
 });
 
@@ -68,8 +69,13 @@ export default function TechPackPage() {
   const style = styles.find(s => s.id === form.styleId);
   const set = <K extends keyof PackForm>(key: K, value: PackForm[K]) => setForm(old => ({ ...old, [key]: value }));
 
+  const [customers, setCustomers] = useState<string[]>([]);
   useEffect(() => {
     fetch("/api/styles?page=1&limit=500").then(r => (r.ok ? r.json() : Promise.reject())).then(d => setStyles(rowsOf<StyleOpt>(d))).catch(() => setStyles([]));
+    // Customers come from the Customer / Brand master.
+    fetch("/api/masters/plm_customer_brand?page=1&limit=100&sort=id&direction=asc").then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => setCustomers(rowsOf<Record<string, unknown>>(d).filter(r => (r.status ?? "Active") === "Active").map(r => String(r.name ?? r.code ?? "")).filter(Boolean)))
+      .catch(() => setCustomers([]));
   }, []);
 
   // Pack contents and the cover visual are worked out from the data that exists for the selected style.
@@ -100,7 +106,7 @@ export default function TechPackPage() {
 
   function applyPack(p: Pack) {
     setForm({
-      id: p.id, styleId: p.styleId, revision: p.revision, preparedBy: p.preparedBy, revisionNotes: p.revisionNotes, status: p.status,
+      id: p.id, styleId: p.styleId, customer: p.customer || "", revision: p.revision, preparedBy: p.preparedBy, revisionNotes: p.revisionNotes, status: p.status,
       techSpecRevision: p.techSpecRevision, pdfName: p.pdfName, pdfSize: p.pdfSize, pdfUrl: p.pdfUrl, approvals: p.approvals || [],
       releasedAt: p.releasedAt, releasedBy: p.releasedBy,
     });
@@ -115,7 +121,7 @@ export default function TechPackPage() {
     const revs = await fetchRevisions(s.id);
     setRevisions(revs);
     if (revs.length) applyPack(revs[0]);
-    else setForm({ ...blankForm(me), styleId: s.id });
+    else setForm({ ...blankForm(me), styleId: s.id, customer: s.brand || "" });
   }
 
   async function openPack(p: Pack) {
@@ -137,6 +143,7 @@ export default function TechPackPage() {
     if (!form.styleId) throw new Error("Select a style number first.");
     const data = new FormData();
     data.append("styleId", String(form.styleId));
+    data.append("customer", form.customer);
     data.append("preparedBy", form.preparedBy);
     data.append("revisionNotes", form.revisionNotes);
     if (pdfFile) data.append("pdf", pdfFile);
@@ -212,6 +219,24 @@ export default function TechPackPage() {
     finally { setBusy(false); }
   }
 
+  // Status change straight from the saved tech packs table.
+  async function changeRowStatus(p: Pack, status: string) {
+    if (status === p.status) return;
+    try {
+      const r = await fetch(`${API}/${p.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Status update failed (${r.status})`);
+      setPacks(old => old.map(x => (x.id === p.id ? (d as Pack) : x)));
+      if (form.id === p.id) { applyPack(d as Pack); setRevisions(await fetchRevisions(p.styleId)); }
+      toast(`${p.styleNumber} revision ${pad(p.revision)} set to ${status}.`);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not update status.", "error"); }
+  }
+
+  const statusPill = (s: string) => {
+    const t = toneOf(s);
+    return t === "green" ? "bg-emerald-50 text-emerald-700" : t === "red" ? "bg-rose-50 text-rose-700" : t === "amber" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700";
+  };
+
   function preview() {
     if (pdfFile) { window.open(URL.createObjectURL(pdfFile), "_blank"); return; }
     if (form.pdfUrl) { window.open(form.pdfUrl, "_blank"); return; }
@@ -257,6 +282,9 @@ export default function TechPackPage() {
             <select className={inputClass} disabled={!form.id} value={form.status} onChange={e => void changeStatus(e.target.value)}>
               {PACK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
+          </Field>
+          <Field name="Customer">
+            <SearchSelect className={inputClass} master="Customer / Brand" disabled={locked} value={form.customer} onChange={v => set("customer", v)} options={customers} placeholder={customers.length ? "Select customer" : "No customers in master data"} />
           </Field>
           <Field name="Prepared by">
             <input className={inputClass} disabled={locked} value={form.preparedBy} onChange={e => set("preparedBy", e.target.value)} placeholder="Name of the preparer" />
@@ -313,12 +341,15 @@ export default function TechPackPage() {
       {loading ? <div className="py-8 text-center text-xs text-[#718096]">Loading tech packs…</div>
       : packs.length === 0 ? <div className="py-8 text-center text-xs text-[#718096]">No tech packs saved yet. Select a style, upload its PDF and save a draft.</div>
       : <>
-          <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[620px] text-left text-xs">
-            <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Style</th><th className="px-4 py-3">Revision</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Prepared by</th><th className="px-4 py-3">Updated</th><th className="px-4 py-3 text-right">Open</th></tr></thead>
+          <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[760px] text-left text-xs">
+            <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Style</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Revision</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Prepared by</th><th className="px-4 py-3">Updated</th><th className="px-4 py-3 text-right">Open</th></tr></thead>
             <tbody>{packs.map(p => <tr key={p.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${p.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
               <td className="px-4 py-3 font-semibold text-[#243447]">{p.styleNumber} · {p.styleName}</td>
+              <td className="px-4 py-3 text-[#34465a]">{p.customer || "—"}</td>
               <td className="px-4 py-3 text-[#34465a]">{pad(p.revision)}</td>
-              <td className="px-4 py-3"><Badge tone={toneOf(p.status)}>{p.status}</Badge></td>
+              <td className="px-4 py-3"><select value={p.status} onChange={e => void changeRowStatus(p, e.target.value)} aria-label={`Status for ${p.styleNumber} revision ${pad(p.revision)}`}
+                className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${statusPill(p.status)}`}>
+                {PACK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
               <td className="px-4 py-3 text-[#34465a]">{p.preparedBy || "—"}</td>
               <td className="px-4 py-3 text-[#718096]">{fmtDate(p.updatedAt)}</td>
               <td className="px-4 py-2 text-right"><button onClick={() => void openPack(p)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button></td>
