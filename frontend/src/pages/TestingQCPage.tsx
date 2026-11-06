@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { ClipboardCheck, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
+import SearchSelect from "../components/SearchSelect";
 import { useToast } from "../components/ToastProvider";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
@@ -128,11 +129,7 @@ export default function TestingQCPage() {
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
           <Field label="Sample reference"><input className={inputClass} value={form.sampleReference} onChange={e => set("sampleReference", e.target.value)} placeholder="e.g. SMP-26041-01" required /></Field>
           <Field label="Test standard">
-            <select className={inputClass} value={form.testStandard} onChange={e => set("testStandard", e.target.value)}>
-              <option value="">{standards.length ? "Select test standard" : "No test standards in master data"}</option>
-              {form.testStandard && !standards.includes(form.testStandard) && <option>{form.testStandard}</option>}
-              {standards.map(s => <option key={s}>{s}</option>)}
-            </select>
+            <SearchSelect className={inputClass} master="Test Standard" value={form.testStandard} onChange={v => set("testStandard", v)} options={standards} placeholder={standards.length ? "Select test standard" : "No test standards in master data"} />
           </Field>
         </div>
 

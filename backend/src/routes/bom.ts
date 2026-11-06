@@ -215,6 +215,94 @@ router.delete("/lines/:id", async (req, res) => {
   }
 });
 
+// ---- BOT lines (Bill of Tooling) ----
+const shapeBotLine = (row) => ({
+  id: Number(row.id),
+  headerId: Number(row.header_id),
+  tool: row.tool,
+  toolCost: Number(row.tool_cost),
+  expectedToolLife: Number(row.expected_tool_life),
+  supplierReference: row.supplier_reference || "",
+  amortizationMethod: row.amortization_method || "",
+  uom: row.uom || "",
+  qty: Number(row.qty),
+  totalCost: Number(row.total_cost),
+});
+
+// Validates a BOT line. Total cost is always computed server-side as qty x tool cost.
+function readBotLine(b) {
+  const tool = String(b.tool || "").trim();
+  const toolCost = Number(b.toolCost);
+  const toolLife = Number(b.expectedToolLife || 0);
+  const qty = Number(b.qty);
+  if (!tool) return { error: "Tool is required." };
+  if (!Number.isFinite(toolCost) || toolCost < 0 || toolCost >= 1e12) return { error: "Tool cost must be zero or more." };
+  if (!Number.isInteger(toolLife) || toolLife < 0) return { error: "Expected tool life must be a whole number of pairs." };
+  if (!Number.isFinite(qty) || qty <= 0 || qty >= 1e9) return { error: "Qty must be greater than zero." };
+  const totalCost = Math.round(qty * toolCost * 100) / 100;
+  return { values: [tool, toolCost, toolLife, String(b.supplierReference || "").trim(), String(b.amortizationMethod || "").trim(), String(b.uom || "").trim(), qty, totalCost] };
+}
+
+router.get("/bot-lines", async (req, res) => {
+  try {
+    const headerId = Number(req.query.headerId);
+    if (!headerId) return res.status(400).json({ error: "headerId is required." });
+    const [rows] = await pool.query("SELECT * FROM bot_lines WHERE header_id = ? ORDER BY sort_order, id", [headerId]);
+    res.json(rows.map(shapeBotLine));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not load BOT lines. Run 020_bot_lines.sql." });
+  }
+});
+
+router.post("/bot-lines", async (req, res) => {
+  try {
+    const headerId = Number(req.body?.headerId);
+    if (!headerId) return res.status(400).json({ error: "Save the main-content record before adding lines." });
+    const parsed = readBotLine(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const [result] = await pool.execute(
+      `INSERT INTO bot_lines (header_id, tool, tool_cost, expected_tool_life, supplier_reference, amortization_method, uom, qty, total_cost, sort_order)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1 FROM bot_lines WHERE header_id = ?`,
+      [headerId, ...parsed.values, headerId]
+    );
+    const [rows] = await pool.query("SELECT * FROM bot_lines WHERE id = ?", [result.insertId]);
+    res.status(201).json(shapeBotLine(rows[0]));
+  } catch (error) {
+    console.error(error);
+    if (error.code === "ER_NO_REFERENCED_ROW_2") return res.status(400).json({ error: "Selected record does not exist." });
+    res.status(500).json({ error: "Could not add BOT line." });
+  }
+});
+
+router.put("/bot-lines/:id", async (req, res) => {
+  try {
+    const parsed = readBotLine(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    await pool.execute(
+      "UPDATE bot_lines SET tool=?, tool_cost=?, expected_tool_life=?, supplier_reference=?, amortization_method=?, uom=?, qty=?, total_cost=? WHERE id=?",
+      [...parsed.values, req.params.id]
+    );
+    const [rows] = await pool.query("SELECT * FROM bot_lines WHERE id = ?", [req.params.id]);
+    if (!rows.length) return res.status(404).json({ error: "BOT line not found." });
+    res.json(shapeBotLine(rows[0]));
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not update BOT line." });
+  }
+});
+
+router.delete("/bot-lines/:id", async (req, res) => {
+  try {
+    const [result] = await pool.execute("DELETE FROM bot_lines WHERE id = ?", [req.params.id]);
+    if (!result.affectedRows) return res.status(404).json({ error: "BOT line not found." });
+    res.status(204).send();
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not delete BOT line." });
+  }
+});
+
 // Saves (creates or replaces) the tooling checklist for a header record.
 router.put("/tooling/:headerId", async (req, res) => {
   try {

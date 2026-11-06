@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { ImagePlus, Plus, Save, Trash2, X } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 
 type Option = { label: string; value: string };
 type Colourway = { id?: number; colourwayCode: string; colourwayName: string; colourReference: string; status: string; url?: string | null; fileName?: string | null };
@@ -151,10 +152,10 @@ export default function StyleColourwaysPage() {
           <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2">
             <Field label="Style number"><input className={inputClass} value={form.styleNumber} onChange={e => set("styleNumber", e.target.value)} required /></Field>
             <Field label="Style name"><input className={inputClass} value={form.styleName} onChange={e => set("styleName", e.target.value)} placeholder="e.g. Urban Runner" required /></Field>
-            <Field label="Brand"><select className={inputClass} value={form.brand} onChange={e => set("brand", e.target.value)}><option value="">{brands.length ? "Select brand" : "No brands in master data"}</option>{brands.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
+            <Field label="Brand"><SearchSelect className={inputClass} master="Customer / Brand" value={form.brand} onChange={v => set("brand", v)} options={brands} placeholder={brands.length ? "Select brand" : "No brands in master data"} /></Field>
             <Field label="Last / fit reference"><input className={inputClass} value={form.lastFitReference} onChange={e => set("lastFitReference", e.target.value)} placeholder="e.g. LAST-UR-08" /></Field>
-            <Field label="Size range"><select className={inputClass} value={form.sizeRange} onChange={e => set("sizeRange", e.target.value)}><option value="">{sizeRanges.length ? "Select size range" : "No size ranges in master data"}</option>{sizeRanges.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
-            <Field label="Construction"><select className={inputClass} value={form.construction} onChange={e => set("construction", e.target.value)}><option value="">Select construction</option>{constructions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
+            <Field label="Size range"><SearchSelect className={inputClass} master="Size Range" value={form.sizeRange} onChange={v => set("sizeRange", v)} options={sizeRanges} placeholder={sizeRanges.length ? "Select size range" : "No size ranges in master data"} /></Field>
+            <Field label="Construction"><SearchSelect className={inputClass} master="Construction / Process" value={form.construction} onChange={v => set("construction", v)} options={constructions} placeholder="Select construction" /></Field>
             <div className="sm:col-span-2"><Field label="Style notes"><textarea rows={3} className={inputClass} value={form.styleNotes} onChange={e => set("styleNotes", e.target.value)} placeholder="Design, fit and customer-specific notes" /></Field></div>
           </div>
           <div className="mt-4"><Button variant="primary" type="submit" disabled={busy}><Save size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Update style" : "Save style"}</Button></div>

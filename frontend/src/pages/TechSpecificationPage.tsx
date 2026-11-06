@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Lock, Save } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
+import SearchSelect from "../components/SearchSelect";
 import { useToast } from "../components/ToastProvider";
 import { defaultApprovalChain } from "../approvalChain";
 import type { ApprovalStep } from "../approvalChain";
@@ -201,20 +202,13 @@ export default function TechSpecificationPage() {
         </Field>
         <Field name="Last / model code"><input className={inputClass} disabled={locked} value={form.lastModelCode} onChange={e => set("lastModelCode", e.target.value)} placeholder="e.g. LAST-UR-08" /></Field>
         <Field name="Size range">
-          <select className={inputClass} disabled={locked} value={form.sizeRange} onChange={e => set("sizeRange", e.target.value)}>
-            <option value="">{sizeRanges.length ? "Select size range" : "No size ranges in master data"}</option>
-            {withCurrent(sizeRanges, form.sizeRange).map(v => <option key={v}>{v}</option>)}
-          </select>
+          <SearchSelect className={inputClass} master="Size Range" disabled={locked} value={form.sizeRange} onChange={v => set("sizeRange", v)} options={sizeRanges} placeholder={sizeRanges.length ? "Select size range" : "No size ranges in master data"} />
         </Field>
         <Field name="Upper material">
-          <input className={inputClass} list="upper-material-options" disabled={locked} value={form.upperMaterial} onChange={e => set("upperMaterial", e.target.value)} placeholder="e.g. Engineered mesh" />
-          <datalist id="upper-material-options">{materials.map(m => <option key={m} value={m} />)}</datalist>
+          <SearchSelect className={inputClass} master="Material / Components" disabled={locked} value={form.upperMaterial} onChange={v => set("upperMaterial", v)} options={materials} placeholder="Select upper material" />
         </Field>
         <Field name="Sole construction">
-          <select className={inputClass} disabled={locked} value={form.soleConstruction} onChange={e => set("soleConstruction", e.target.value)}>
-            <option value="">{constructions.length ? "Select construction" : "No constructions in master data"}</option>
-            {withCurrent(constructions, form.soleConstruction).map(v => <option key={v}>{v}</option>)}
-          </select>
+          <SearchSelect className={inputClass} master="Construction / Process" disabled={locked} value={form.soleConstruction} onChange={v => set("soleConstruction", v)} options={constructions} placeholder={constructions.length ? "Select construction" : "No constructions in master data"} />
         </Field>
       </div>
 

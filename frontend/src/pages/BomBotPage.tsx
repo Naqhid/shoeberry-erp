@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Check, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 import { defaultApprovalChain } from "../approvalChain";
 import type { ApprovalStep } from "../approvalChain";
 
@@ -13,17 +14,12 @@ type Header = { id: number; bomType: BomType; article: string; season: string; r
 type HeaderDraft = { id: number | null; article: string; season: string; revision: string; status: string };
 
 const API = "/api/bom";
-// Tooling checklist items (BOT) are part of the form structure; selections are stored per record as JSON keyed by `key`.
-const TOOLING: { key: string; label: string }[] = [
-  { key: "dies", label: "Cutting dies" },
-  { key: "soleMould", label: "Sole mould" },
-  { key: "toeMould", label: "Toe / counter mould" },
-  { key: "forming", label: "Forming tools" },
-  { key: "toolCost", label: "Tool cost and currency" },
-  { key: "toolLife", label: "Expected tool life in pairs" },
-  { key: "supplier", label: "Supplier and purchase reference" },
-  { key: "amortization", label: "Amortization method" },
-];
+// BOT (Bill of Tooling) lines per record. Total cost = qty x tool cost.
+type BotLine = { id: number; headerId: number; tool: string; toolCost: number; expectedToolLife: number; supplierReference: string; amortizationMethod: string; uom: string; qty: number; totalCost: number };
+type BotDraft = { id: number | null; tool: string; toolCost: string; expectedToolLife: string; supplierReference: string; amortizationMethod: string; uom: string; qty: string };
+const AMORTIZATION = ["Per pair", "Straight-line", "One-time / upfront", "Customer paid"];
+const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const emptyBot = (): BotDraft => ({ id: null, tool: "", toolCost: "", expectedToolLife: "", supplierReference: "", amortizationMethod: "", uom: "", qty: "1" });
 const cell = "w-full rounded-lg border border-[#ccd6e0] bg-white px-2.5 py-2 text-[12px] text-[#243447] outline-none focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
 const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
 const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
@@ -41,16 +37,17 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   const [headers, setHeaders] = useState<Header[]>([]);
   const [headerForm, setHeaderForm] = useState<HeaderDraft>(emptyHeader);
   const [headerBusy, setHeaderBusy] = useState(false);
-  // The record whose lines / checklist are being worked on.
+  // The record whose lines are being worked on.
   const [activeId, setActiveId] = useState<number | null>(null);
 
-  // ---- Lines + tooling (per record) ----
+  // ---- BOM lines / BOT lines (per record) ----
   const [lines, setLines] = useState<Line[]>([]);
-  const [checklist, setChecklist] = useState<Record<string, boolean>>({});
+  const [botLines, setBotLines] = useState<BotLine[]>([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [botDraft, setBotDraft] = useState<BotDraft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [toolingBusy, setToolingBusy] = useState(false);
+  const [suppliers, setSuppliers] = useState<string[]>([]);
   const [uoms, setUoms] = useState<string[]>([]);
   const [materials, setMaterials] = useState<string[]>([]);
   // UOM per material, taken from the Material / Components master.
@@ -63,6 +60,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
         .then(d => apply(rowsOf<Record<string, unknown>>(d).filter(r => (r.status ?? "Active") === "Active").map(pick).filter(Boolean)))
         .catch(() => apply([]));
     void master("plm_uom_master", r => String(r.description ?? r.code ?? ""), setUoms);
+    void master("plm_supplier_master", r => String(r.name ?? r.code ?? ""), setSuppliers);
     void master("plm_material_components", r => String(r.description ?? r.code ?? ""), setMaterials);
     fetch("/api/masters/plm_material_components?page=1&limit=100&sort=id&direction=asc").then(r => (r.ok ? r.json() : Promise.reject()))
       .then(d => { const map: Record<string, string> = {}; rowsOf<Record<string, unknown>>(d).forEach(r => { const u = String(r.uom ?? ""); if (u) { map[String(r.description ?? "")] = u; map[String(r.code ?? "")] = u; } }); setMaterialUom(map); })
@@ -78,15 +76,16 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   useEffect(() => { loadHeaders(); }, [loadHeaders]);
 
   const loadDetail = useCallback((id: number | null) => {
-    if (!id) { setLines([]); setChecklist({}); return; }
+    if (!id) { setLines([]); setBotLines([]); return; }
     setLoading(true);
-    fetch(`${API}?headerId=${id}`)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load the ${bomType} (${r.status})`))))
-      .then(d => { setLines(d.lines || []); setChecklist(d.tooling?.checklist || {}); })
-      .catch((e: Error) => { setLines([]); setChecklist({}); toast(e.message, "error"); })
+    const url = bomType === "BOT" ? `${API}/bot-lines?headerId=${id}` : `${API}?headerId=${id}`;
+    fetch(url)
+      .then(async r => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Could not load the ${bomType} (${r.status})`); return r.json(); })
+      .then(d => { if (bomType === "BOT") setBotLines(Array.isArray(d) ? d : []); else setLines(d.lines || []); })
+      .catch((e: Error) => { setLines([]); setBotLines([]); toast(e.message, "error"); })
       .finally(() => setLoading(false));
   }, [toast, bomType]);
-  useEffect(() => { setDraft(null); loadDetail(activeId); }, [activeId, loadDetail]);
+  useEffect(() => { setDraft(null); setBotDraft(null); loadDetail(activeId); }, [activeId, loadDetail]);
 
   const activeHeader = headers.find(h => h.id === activeId) || null;
 
@@ -175,32 +174,70 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
     } catch (e) { toast(e instanceof Error ? e.message : "Could not remove line.", "error"); }
   }
 
-  async function saveTooling() {
-    if (!activeId) return;
-    setToolingBusy(true);
+  // ---- BOT line handlers ----
+  function startBotEdit(l: BotLine) {
+    setBotDraft({ id: l.id, tool: l.tool, toolCost: String(l.toolCost), expectedToolLife: l.expectedToolLife ? String(l.expectedToolLife) : "", supplierReference: l.supplierReference, amortizationMethod: l.amortizationMethod, uom: l.uom, qty: String(l.qty) });
+  }
+  // Picking a tool auto-fills its UOM from the Material / Components master.
+  const setBotField = (key: keyof BotDraft, value: string) =>
+    setBotDraft(d => (d ? { ...d, [key]: value, ...(key === "tool" ? { uom: materialUom[value] || "" } : {}) } : d));
+  const draftTotal = botDraft ? (Number(botDraft.qty) || 0) * (Number(botDraft.toolCost) || 0) : 0;
+
+  async function saveBotLine() {
+    if (!botDraft || !activeId) return;
+    if (!botDraft.tool.trim()) { toast("Tool is required.", "error"); return; }
+    if (botDraft.toolCost === "" || !(Number(botDraft.toolCost) >= 0)) { toast("Enter a valid tool cost.", "error"); return; }
+    if (!(Number(botDraft.qty) > 0)) { toast("Qty must be greater than zero.", "error"); return; }
+    setSaving(true);
     try {
-      const r = await fetch(`${API}/tooling/${activeId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ checklist }) });
+      const r = await fetch(botDraft.id ? `${API}/bot-lines/${botDraft.id}` : `${API}/bot-lines`, {
+        method: botDraft.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          headerId: activeId, tool: botDraft.tool, toolCost: Number(botDraft.toolCost), expectedToolLife: Number(botDraft.expectedToolLife || 0),
+          supplierReference: botDraft.supplierReference, amortizationMethod: botDraft.amortizationMethod, uom: botDraft.uom, qty: Number(botDraft.qty),
+        }),
+      });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
-      toast("Tooling checklist saved.");
-    } catch (e) { toast(e instanceof Error ? e.message : "Could not save the checklist.", "error"); }
-    finally { setToolingBusy(false); }
+      toast(botDraft.id ? "BOT line updated." : "BOT line added.");
+      setBotDraft(null); loadDetail(activeId);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not save BOT line.", "error"); }
+    finally { setSaving(false); }
+  }
+
+  async function removeBotLine(l: BotLine) {
+    if (!window.confirm(`Remove ${l.tool}?`)) return;
+    try {
+      const r = await fetch(`${API}/bot-lines/${l.id}`, { method: "DELETE" });
+      if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
+      toast("BOT line removed."); loadDetail(activeId);
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not remove BOT line.", "error"); }
   }
 
   const fmtUsage = (l: Line) => `${l.usageQty} ${l.uom}`.trim();
 
   const renderDraftRow = (key: string) => draft && <tr key={key} className="border-t border-[#edf1f5] bg-[#f8fbfe] align-top">
-    <td className="px-3 py-2"><input className={cell} list="bom-component-options" value={draft.component} onChange={e => setDraftField("component", e.target.value)} placeholder={materials.length ? "Search master data…" : "No components in master"} aria-label="Component" autoFocus /></td>
-    <td className="px-3 py-2"><input className={cell} list="bom-material-options" value={draft.material} onChange={e => setDraftField("material", e.target.value)} placeholder={materials.length ? "Search master data…" : "No materials in master"} aria-label="Material" /></td>
+    <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.component} onChange={v => setDraftField("component", v)} options={materials} placeholder="Select component" ariaLabel="Component" /></td>
+    <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.material} onChange={v => setDraftField("material", v)} options={materials} placeholder="Select material" ariaLabel="Material" /></td>
     <td className="px-3 py-2"><div className="flex gap-2">
       <input className={`${cell} w-24`} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" />
-      <select className={cell} value={draft.uom} onChange={e => setDraftField("uom", e.target.value)} aria-label="Unit of measure">
-        <option value="">{uoms.length ? "UOM" : "No UOM in master"}</option>
-        {draft.uom && !uoms.includes(draft.uom) && <option>{draft.uom}</option>}
-        {uoms.map(u => <option key={u}>{u}</option>)}
-      </select></div></td>
+      <div className="min-w-[120px] flex-1"><SearchSelect className={cell} master="Unit of Measure" value={draft.uom} onChange={v => setDraftField("uom", v)} options={uoms} placeholder="UOM" ariaLabel="Unit of measure" /></div></div></td>
     <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
       <button onClick={() => void saveLine()} disabled={saving} title="Save line" className="rounded-md border border-[#d7e1ec] p-1.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"><Check size={14} /></button>
       <button onClick={() => setDraft(null)} title="Cancel" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-slate-50"><X size={14} /></button></div></td>
+  </tr>;
+
+  const renderBotDraftRow = (key: string) => botDraft && <tr key={key} className="border-t border-[#edf1f5] bg-[#f8fbfe] align-top">
+    <td className="min-w-[170px] px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={botDraft.tool} onChange={v => setBotField("tool", v)} options={materials} placeholder="Select tool" ariaLabel="Tool" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-28`} type="number" min="0" step="0.01" value={botDraft.toolCost} onChange={e => setBotField("toolCost", e.target.value)} placeholder="0.00" aria-label="Tool cost" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-28`} type="number" min="0" step="1" value={botDraft.expectedToolLife} onChange={e => setBotField("expectedToolLife", e.target.value)} placeholder="Pairs" aria-label="Expected tool life in pairs" /></td>
+    <td className="min-w-[160px] px-3 py-2"><SearchSelect className={cell} master="Supplier" value={botDraft.supplierReference} onChange={v => setBotField("supplierReference", v)} options={suppliers} placeholder="Select supplier" ariaLabel="Supplier reference" /></td>
+    <td className="min-w-[150px] px-3 py-2"><SearchSelect className={cell} value={botDraft.amortizationMethod} onChange={v => setBotField("amortizationMethod", v)} options={AMORTIZATION} placeholder="Select method" ariaLabel="Amortization method" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-24 bg-[#f4f7fa]`} value={botDraft.uom} readOnly placeholder="Auto" title="Fetched from the Material / Components master" aria-label="Unit of measure" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-20`} type="number" min="0" step="0.001" value={botDraft.qty} onChange={e => setBotField("qty", e.target.value)} aria-label="Qty" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-28 bg-[#f4f7fa] font-semibold`} value={money(draftTotal)} readOnly title="Qty × tool cost" aria-label="Total cost" /></td>
+    <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
+      <button onClick={() => void saveBotLine()} disabled={saving} title="Save line" className="rounded-md border border-[#d7e1ec] p-1.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"><Check size={14} /></button>
+      <button onClick={() => setBotDraft(null)} title="Cancel" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-slate-50"><X size={14} /></button></div></td>
   </tr>;
 
   return <div className="space-y-5 text-[#243447]">
@@ -218,11 +255,11 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="primary" onClick={() => void saveHeader()} disabled={headerBusy}><Save size={14} className="mr-1.5 inline" />{headerBusy ? "Saving…" : headerForm.id ? `Update ${bomType}` : `Save ${bomType}`}</Button>
-        <span className="self-center text-[10px] text-[#8a98a9]">Save the record, then add {isBot ? "tooling items" : "BOM lines"} below.</span>
+        <span className="self-center text-[10px] text-[#8a98a9]">Save the record, then add {isBot ? "BOT lines" : "BOM lines"} below.</span>
       </div>
     </Card>
 
-    {/* Per-record detail: BOM lines, or BOT tooling checklist */}
+    {/* Per-record detail: BOM lines, or BOT lines */}
     {!isBot && <Card title={activeHeader ? `BOM lines · ${activeHeader.article}` : "BOM lines"}>
       {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOM lines.</div>
       : <>
@@ -243,23 +280,42 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
             {draft && draft.id === null && renderDraftRow("new")}
           </tbody>
         </table></div>
-        <datalist id="bom-component-options">{materials.map(m => <option key={m} value={m} />)}</datalist>
-        <datalist id="bom-material-options">{materials.map(m => <option key={m} value={m} />)}</datalist>
         <div className="mt-4"><Button onClick={startAdd} disabled={Boolean(draft)}><Plus size={13} className="mr-1 inline" /> Add BOM line</Button></div>
       </>}
     </Card>}
 
-    {isBot && <Card title={activeHeader ? `Tooling / BOT checklist · ${activeHeader.article}` : "Tooling / BOT checklist"}>
-      {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to set its tooling checklist.</div>
+    {isBot && <Card title={activeHeader ? `BOT lines · ${activeHeader.article}` : "BOT lines"}>
+      {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOT lines.</div>
       : <>
-        <div className="divide-y divide-[#edf1f5]">
-          {TOOLING.map(item => <label key={item.key} className="flex cursor-pointer items-center gap-3 py-2.5 text-[12px] text-[#34465a]">
-            <input type="checkbox" checked={Boolean(checklist[item.key])} onChange={() => setChecklist(c => ({ ...c, [item.key]: !c[item.key] }))} className="h-4 w-4 rounded border-[#ccd6e0] accent-[#527da4]" />{item.label}
-          </label>)}
-        </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button variant="primary" onClick={() => void saveTooling()} disabled={toolingBusy}><Save size={14} className="mr-1.5 inline" />{toolingBusy ? "Saving…" : "Save tooling checklist"}</Button>
-        </div>
+        <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[1100px] text-left text-xs">
+          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr>
+            <th className="px-3 py-3">Tool</th><th className="px-3 py-3">Tool cost</th><th className="px-3 py-3">Expected tool life (pairs)</th><th className="px-3 py-3">Supplier reference</th><th className="px-3 py-3">Amortization method</th><th className="px-3 py-3">UOM</th><th className="px-3 py-3">Qty</th><th className="px-3 py-3">Total cost</th><th className="px-3 py-3 text-right"></th>
+          </tr></thead>
+          <tbody>
+            {loading ? <tr><td colSpan={9} className="p-6 text-center text-[#718096]">Loading BOT…</td></tr>
+            : botLines.length === 0 && !botDraft ? <tr><td colSpan={9} className="p-6 text-center text-[#718096]">No BOT lines yet. Use “Add BOT line” to start.</td></tr>
+            : botLines.map(l => botDraft?.id === l.id ? renderBotDraftRow(`edit-${l.id}`)
+              : <tr key={l.id} className="border-t border-[#edf1f5] hover:bg-[#fafcff]">
+                  <td className="px-3 py-3 font-semibold text-[#243447]">{l.tool}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{money(l.toolCost)}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.expectedToolLife ? l.expectedToolLife.toLocaleString() : "—"}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.supplierReference || "—"}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.amortizationMethod || "—"}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.uom || "—"}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.qty}</td>
+                  <td className="px-3 py-3 font-semibold text-[#243447]">{money(l.totalCost)}</td>
+                  <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
+                    <button onClick={() => startBotEdit(l)} disabled={Boolean(botDraft)} title="Edit line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#527da4] hover:bg-blue-50 disabled:opacity-40"><Pencil size={13} /></button>
+                    <button onClick={() => void removeBotLine(l)} disabled={Boolean(botDraft)} title="Remove line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"><Trash2 size={13} /></button></div></td>
+                </tr>)}
+            {botDraft && botDraft.id === null && renderBotDraftRow("new")}
+          </tbody>
+          {botLines.length > 0 && <tfoot><tr className="border-t border-[#dce4ec] bg-[#f8fafc]">
+            <td colSpan={7} className="px-3 py-3 text-right text-[11px] font-bold text-[#526274]">Total tooling cost</td>
+            <td className="px-3 py-3 font-bold text-[#142b45]">{money(botLines.reduce((s, l) => s + l.totalCost, 0))}</td><td />
+          </tr></tfoot>}
+        </table></div>
+        <div className="mt-4"><Button onClick={() => setBotDraft(emptyBot())} disabled={Boolean(botDraft)}><Plus size={13} className="mr-1 inline" /> Add BOT line</Button></div>
       </>}
     </Card>}
 

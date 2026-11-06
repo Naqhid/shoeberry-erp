@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { CheckCircle2, ClipboardList, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useToast } from "../components/ToastProvider";
 import { Pager } from "../components/Pager";
+import SearchSelect from "../components/SearchSelect";
 
 type Activity = { id?: number; title: string; department: string; owner: string; dueDate: string; status: string; sortOrder: number; leadDays?: number };
 type Plan = { id: number; npdRequestId: string; styleId: number | null; styleNumber: string; styleName: string; stage: string; responsibleDeveloper: string; plannedCompletionDate: string; activities: Activity[] };
@@ -174,21 +175,15 @@ export default function SamplePlanningPage() {
           </select>
         </Field>
         <Field name="Sample stage">
-          <select className={input} value={form.stage} onChange={e => set("stage", e.target.value)}>
-            <option value="">{stages.length ? "Select sample stage" : "No sample types in master data"}</option>
-            {form.stage && !stages.includes(form.stage) && <option>{form.stage}</option>}
-            {stages.map(s => <option key={s}>{s}</option>)}
-          </select>
+          <SearchSelect className={input} master="Sample Type" value={form.stage} onChange={v => set("stage", v)} options={stages} placeholder={stages.length ? "Select sample stage" : "No sample types in master data"} />
         </Field>
         <Field name="Responsible developer">
-          <input className={input} list="developer-options" value={form.responsibleDeveloper} onChange={e => set("responsibleDeveloper", e.target.value)} placeholder="Enter developer name" />
+          <SearchSelect className={input} master="User / Role" value={form.responsibleDeveloper} onChange={v => set("responsibleDeveloper", v)} options={developers} placeholder="Select developer" />
         </Field>
         <Field name="Planned completion date">
           <input type="date" className={input} value={form.plannedCompletionDate} onChange={e => setForm(old => ({ ...old, plannedCompletionDate: e.target.value, activities: scheduleBlanks(old.activities, e.target.value) }))} />
         </Field>
       </div>
-      <datalist id="developer-options">{developers.map(d => <option key={d} value={d} />)}</datalist>
-      <datalist id="department-options">{departments.map(d => <option key={d} value={d} />)}</datalist>
     </section>
 
     <section className="rounded-xl border border-[#dce4ec] bg-white p-4 md:p-5">
@@ -207,8 +202,8 @@ export default function SamplePlanningPage() {
           <div className="min-w-0 flex-1">
             <input className={`${inline} w-full text-[12px] font-bold text-[#243447]`} value={a.title} onChange={e => updateActivity(i, "title", e.target.value)} placeholder="Activity title" aria-label="Activity title" />
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[#718096]">
-              <input className={`${inline} w-28`} list="department-options" value={a.department} onChange={e => updateActivity(i, "department", e.target.value)} placeholder="Department" aria-label="Department" />·
-              <input className={`${inline} w-28`} list="developer-options" value={a.owner} onChange={e => updateActivity(i, "owner", e.target.value)} placeholder="Owner" aria-label="Owner" />
+              <div className="w-32"><SearchSelect className={`${inline} w-full`} master="Department / Team" value={a.department} onChange={v => updateActivity(i, "department", v)} options={departments} placeholder="Department" ariaLabel="Department" /></div>·
+              <div className="w-32"><SearchSelect className={`${inline} w-full`} master="User / Role" value={a.owner} onChange={v => updateActivity(i, "owner", v)} options={developers} placeholder="Owner" ariaLabel="Owner" /></div>
             </div>
             <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#718096]">Due
               <input type="date" className={`${inline} text-[11px]`} value={a.dueDate} onChange={e => updateActivity(i, "dueDate", e.target.value)} aria-label="Due date" />

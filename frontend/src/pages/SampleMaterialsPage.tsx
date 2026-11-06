@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { ImagePlus, Plus, Save } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 import { defaultApprovalChain } from "../approvalChain";
 import type { ApprovalStep } from "../approvalChain";
 
@@ -299,10 +300,9 @@ export default function SampleMaterialsPage() {
           <Field label="Material / component code"><input className={inputClass} value={form.materialCode} onChange={e => set("materialCode", e.target.value)} required /></Field>
           <Field label="Material description"><input className={inputClass} value={form.description} onChange={e => set("description", e.target.value)} placeholder="e.g. Engineered mesh upper fabric" required /></Field>
           <Field label="Material category"><select className={inputClass} value={form.category} onChange={e => set("category", e.target.value)} required><option value="">Select category</option>{CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>
-          <Field label="UOM"><select className={inputClass} value={form.uom} onChange={e => set("uom", e.target.value)}><option value="">{uoms.length ? "Select UOM" : "No UOM in master data"}</option>{uoms.map(u => <option key={u}>{u}</option>)}</select></Field>
+          <Field label="UOM"><SearchSelect className={inputClass} master="Unit of Measure" value={form.uom} onChange={v => set("uom", v)} options={uoms} placeholder={uoms.length ? "Select UOM" : "No UOM in master data"} /></Field>
           <Field label="Supplier / source">
-            <input className={inputClass} list="supplier-options" value={form.supplier} onChange={e => set("supplier", e.target.value)} placeholder="Supplier name or code" />
-            <datalist id="supplier-options">{suppliers.map(s => <option key={s} value={s} />)}</datalist>
+            <SearchSelect className={inputClass} master="Supplier" value={form.supplier} onChange={v => set("supplier", v)} options={suppliers} placeholder="Select supplier" />
           </Field>
           <Field label="Sample requirement"><input className={inputClass} value={form.sampleRequirement} onChange={e => set("sampleRequirement", e.target.value)} placeholder="e.g. 5 metres" /></Field>
           <Field label="Colour / swatch (from Style & Colourways)">

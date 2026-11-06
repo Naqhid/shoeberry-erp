@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { CheckCircle2, ImagePlus, Paperclip, X, FileImage } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { useToast } from "../components/ToastProvider";
+import SearchSelect from "../components/SearchSelect";
 import { defaultApprovalChain } from "../approvalChain";
 
 type RequestStatus = "Draft" | "Pending Approval" | "Approved" | "Changes Required" | "Submitted";
@@ -176,7 +177,7 @@ export default function NPDRequestPage({ requestId }: { requestId?: string | num
       <div className="space-y-4">
         <Card title="1. Request details">
           <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2">
-            <Field label="Customer / Brand"><select className={inputClass} value={form.customer} onChange={e => set("customer", e.target.value)}><option value="">{customers.length ? "Select customer / brand" : "No customers in master data"}</option>{customers.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
+            <Field label="Customer / Brand"><SearchSelect className={inputClass} master="Customer / Brand" value={form.customer} onChange={v => set("customer", v)} options={customers} placeholder={customers.length ? "Select customer / brand" : "No customers in master data"} /></Field>
             <Field label="Product category"><select className={inputClass} value={form.category} onChange={e => set("category", e.target.value)}><option value="">Select category</option>{["Sports footwear", "Casual footwear", "Formal footwear", "Safety footwear", "Other"].map(v => <option key={v}>{v}</option>)}</select></Field>
             <Field label="Request type"><select className={inputClass} value={form.requestType} onChange={e => set("requestType", e.target.value)}><option value="">Select request type</option>{["New style", "Style revision", "Customer adaptation"].map(v => <option key={v}>{v}</option>)}</select></Field>
             <Field label="Target sample date"><input type="date" className={inputClass} value={form.targetDate} onChange={e => set("targetDate", e.target.value)} /></Field>
