@@ -53,6 +53,8 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   const [toolingBusy, setToolingBusy] = useState(false);
   const [uoms, setUoms] = useState<string[]>([]);
   const [materials, setMaterials] = useState<string[]>([]);
+  // UOM per material, taken from the Material / Components master.
+  const [materialUom, setMaterialUom] = useState<Record<string, string>>({});
 
   // UOM and material suggestions come from master data.
   useEffect(() => {
@@ -62,6 +64,9 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
         .catch(() => apply([]));
     void master("plm_uom_master", r => String(r.description ?? r.code ?? ""), setUoms);
     void master("plm_material_components", r => String(r.description ?? r.code ?? ""), setMaterials);
+    fetch("/api/masters/plm_material_components?page=1&limit=100&sort=id&direction=asc").then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => { const map: Record<string, string> = {}; rowsOf<Record<string, unknown>>(d).forEach(r => { const u = String(r.uom ?? ""); if (u) { map[String(r.description ?? "")] = u; map[String(r.code ?? "")] = u; } }); setMaterialUom(map); })
+      .catch(() => setMaterialUom({}));
   }, []);
 
   const loadHeaders = useCallback(() => {
@@ -141,7 +146,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   // ---- Line handlers ----
   function startAdd() { setDraft({ id: null, component: "", material: "", usageQty: "", uom: "" }); }
   function startEdit(l: Line) { setDraft({ id: l.id, component: l.component, material: l.material, usageQty: String(l.usageQty), uom: l.uom }); }
-  const setDraftField = (key: keyof Draft, value: string) => setDraft(d => (d ? { ...d, [key]: value } : d));
+  const setDraftField = (key: keyof Draft, value: string) => setDraft(d => (d ? { ...d, [key]: value, ...(key === "material" && materialUom[value] ? { uom: materialUom[value] } : {}) } : d));
 
   async function saveLine() {
     if (!draft || !activeId) return;
@@ -207,7 +212,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
         <label className="block"><span className={labelClass}>Season</span>
           <input className={inputClass} value={headerForm.season} onChange={e => setHeaderField("season", e.target.value)} placeholder="e.g. SS-26" /></label>
         <label className="block"><span className={labelClass}>Revision</span>
-          <input className={inputClass} value={headerForm.revision} onChange={e => setHeaderField("revision", e.target.value)} placeholder="e.g. 1" /></label>
+          <input className={`${inputClass} bg-[#f4f7fa]`} value={headerForm.id ? headerForm.revision : "1"} readOnly title="Revision increases automatically each time the record is updated" /></label>
         <label className="block"><span className={labelClass}>Status</span>
           <select className={inputClass} value={headerForm.status} onChange={e => setHeaderField("status", e.target.value)}><option>Active</option><option>Inactive</option></select></label>
       </div>

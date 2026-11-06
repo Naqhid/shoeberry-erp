@@ -50,7 +50,7 @@ const readHeader = (b) => {
   if (!article) return { error: "Article is required." };
   const bomType = String(b.bomType || "BOM").toUpperCase() === "BOT" ? "BOT" : "BOM";
   const status = String(b.status || "Active") === "Inactive" ? "Inactive" : "Active";
-  return { values: [bomType, article, String(b.season || "").trim(), String(b.revision || "1").trim(), status] };
+  return { values: [bomType, article, String(b.season || "").trim(), status] };
 };
 
 // List header records, optionally filtered by ?type=BOM|BOT.
@@ -72,7 +72,7 @@ router.post("/headers", async (req, res) => {
     const parsed = readHeader(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const [result] = await pool.execute(
-      "INSERT INTO bom_headers (bom_type, article, season, revision, status) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO bom_headers (bom_type, article, season, revision, status) VALUES (?, ?, ?, '1', ?)",
       parsed.values
     );
     const [rows] = await pool.query("SELECT * FROM bom_headers WHERE id = ?", [result.insertId]);
@@ -88,7 +88,7 @@ router.put("/headers/:id", async (req, res) => {
     const parsed = readHeader(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const [result] = await pool.execute(
-      "UPDATE bom_headers SET bom_type=?, article=?, season=?, revision=?, status=? WHERE id=?",
+      "UPDATE bom_headers SET bom_type=?, article=?, season=?, status=?, revision=CAST(COALESCE(NULLIF(revision, ''), '0') AS UNSIGNED) + 1 WHERE id=?",
       [...parsed.values, req.params.id]
     );
     if (!result.affectedRows) return res.status(404).json({ error: "Record not found." });

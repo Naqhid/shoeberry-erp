@@ -392,18 +392,28 @@ export default function SampleMaterialsPage() {
     <Card title="Saved sample materials">
       {mLoading ? <div className="py-6 text-center text-xs text-[#718096]">Loading materials…</div>
       : materials.length === 0 ? <div className="py-6 text-xs text-[#718096]">No materials saved yet. Add one in the Materials tab.</div>
-      : <div className="divide-y divide-[#edf1f5]">
-          {materials.map(m => <div key={m.id} className="flex items-center gap-3 py-3">
-            {m.url ? <img src={m.url} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />
-              : <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">—</div>}
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12px] font-bold text-[#243447]">{m.description}</div>
-              <div className="mt-0.5 truncate text-[11px] text-[#718096]">{m.materialCode} · {m.supplier || "No supplier"}{m.colourReference ? ` · ${m.colourReference}` : ""}</div>
-            </div>
-            <Badge tone={toneOf(m.status)}>{m.status}</Badge>
-            <button type="button" onClick={() => openMaterial(m)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
-            <Button variant="primary" onClick={() => void submitForApproval(m)}>Submit for approval</Button>
-          </div>)}
+      : <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] border-collapse text-left text-[12px]">
+            <thead>
+              <tr className="border-b border-[#dce4ec] bg-[#f8fafc] text-[11px] font-semibold uppercase tracking-wide text-[#526274]">
+                {["Image", "Code", "Description", "Category", "UOM", "Supplier", "Colour ref", "Status", "Action"].map(h => <th key={h} className="px-3 py-2.5">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#edf1f5]">
+              {materials.map(m => <tr key={m.id} className="hover:bg-[#f8fafc]">
+                <td className="px-3 py-2.5">{m.url ? <img src={m.url} alt="" className="h-10 w-10 rounded-lg border border-[#dce4ec] object-cover" />
+                  : <div className="grid h-10 w-10 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">—</div>}</td>
+                <td className="px-3 py-2.5 font-semibold text-[#527da4]">{m.materialCode}</td>
+                <td className="px-3 py-2.5 font-bold text-[#243447]">{m.description}</td>
+                <td className="px-3 py-2.5">{m.category || "—"}</td>
+                <td className="px-3 py-2.5">{m.uom || "—"}</td>
+                <td className="px-3 py-2.5">{m.supplier || "—"}</td>
+                <td className="px-3 py-2.5">{m.colourReference || "—"}</td>
+                <td className="px-3 py-2.5"><Badge tone={toneOf(m.status)}>{m.status}</Badge></td>
+                <td className="px-3 py-2.5"><button type="button" onClick={() => openMaterial(m)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button></td>
+              </tr>)}
+            </tbody>
+          </table>
         </div>}
       <Pager page={mPage} pageSize={mPageSize} total={mTotal} count={materials.length} totalPages={mTotalPages} onPage={setMPage} onPageSize={n => { setMPageSize(n); setMPage(1); }} />
     </Card>
