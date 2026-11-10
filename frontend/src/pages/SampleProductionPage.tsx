@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ImagePlus, Save, Trash2 } from "lucide-react";
-import { Badge, Button, Card } from "../components/PageUI";
+import { useNavigate } from "react-router-dom";
+import { ClipboardCheck, ImagePlus, MessageSquare, Save, Trash2 } from "lucide-react";
+import { Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
-import SearchSelect from "../components/SearchSelect";
+import { pageToSlug } from "../nav";
 
 type Tone = "green" | "amber" | "red" | "blue" | "gray";
 type Plan = { id: number; npdRequestId: string; styleId: number; styleNumber: string; styleName: string; customer: string; sizeRange: string; stage: string; plannedCompletionDate: string; label: string };
@@ -13,6 +14,7 @@ type Entry = {
   id: number; samplePlanId: number; npdRequestId: string; styleNumber: string; styleName: string;
   sampleOrder: string; revision: number; customer: string; size: string; stage: string; plannedPairs: number; producedPairs: number; sampleRoomOwner: string;
   plannedCompletionDate: string; actualCompletionDate: string; remarks: string; status: string; photos: Photo[];
+  qcId: number | null; qcResult: string | null; feedbackId: number | null; feedbackDecision: string | null;
 };
 type EntryForm = {
   id: number | null; revision: number | null; samplePlanId: string; sampleOrder: string; customer: string; size: string; stage: string;
@@ -35,6 +37,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 export default function SampleProductionPage() {
   const toast = useToast();
+  const navigate = useNavigate();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [form, setForm] = useState<EntryForm>(makeForm);
   const [busy, setBusy] = useState(false);
@@ -51,16 +54,8 @@ export default function SampleProductionPage() {
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm(o => ({ ...o, [k]: v }));
   const selectedPlan = plans.find(p => String(p.id) === form.samplePlanId) || null;
 
-  const [customers, setCustomers] = useState<string[]>([]);
-  const [sizes, setSizes] = useState<string[]>([]);
   useEffect(() => {
     fetch("/api/sample-production/plans").then(r => (r.ok ? r.json() : Promise.reject())).then(d => setPlans(Array.isArray(d) ? d : [])).catch(() => setPlans([]));
-    const master = (endpoint: string, pick: (r: Record<string, unknown>) => string, apply: (v: string[]) => void) =>
-      fetch(`/api/masters/${endpoint}?page=1&limit=100&sort=id&direction=asc`).then(r => (r.ok ? r.json() : Promise.reject()))
-        .then(d => apply(rowsOf<Record<string, unknown>>(d).filter(r => (r.status ?? "Active") === "Active").map(pick).filter(Boolean)))
-        .catch(() => apply([]));
-    void master("plm_customer_brand", r => String(r.name ?? r.code ?? ""), setCustomers);
-    void master("plm_size_ranges", r => String(r.code ?? r.sizing_system ?? ""), setSizes);
   }, []);
 
   const loadEntries = useCallback(() => {
@@ -77,8 +72,9 @@ export default function SampleProductionPage() {
 
   function pickPlan(value: string) {
     const p = plans.find(x => String(x.id) === value);
-    // Customer comes from the NPD request and size from the style; both can still be changed.
-    setForm(o => ({ ...o, samplePlanId: value, stage: p ? p.stage : o.stage, customer: p?.customer || o.customer, size: p?.sizeRange || o.size }));
+    // Customer and size are inherited from the selected sample plan's style / colourways
+    // (customer from the NPD style, size from the style's size range). They are read-only.
+    setForm(o => ({ ...o, samplePlanId: value, stage: p ? p.stage : o.stage, customer: p?.customer || "", size: p?.sizeRange || "" }));
   }
 
   function newEntry() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -177,10 +173,10 @@ export default function SampleProductionPage() {
             </select>
           </Field>
           <Field label="Customer">
-            <SearchSelect className={inputClass} master="Customer / Brand" value={form.customer} onChange={v => set("customer", v)} options={customers} placeholder={customers.length ? "Select customer" : "No customers in master data"} />
+            <input className={inputClass} value={selectedPlan?.customer || form.customer || ""} placeholder="From sample plan style" disabled title="Inherited from the selected sample plan's style" />
           </Field>
           <Field label="Size">
-            <SearchSelect className={inputClass} master="Size Range" value={form.size} onChange={v => set("size", v)} options={sizes} placeholder={sizes.length ? "Select size" : "No size ranges in master data"} />
+            <input className={inputClass} value={selectedPlan?.sizeRange || form.size || ""} placeholder="From sample plan style" disabled title="Inherited from the selected sample plan's style" />
           </Field>
           <Field label="Sample order"><input className={inputClass} value={form.sampleOrder} onChange={e => set("sampleOrder", e.target.value)} /></Field>
           <Field label="Revision">
@@ -215,8 +211,8 @@ export default function SampleProductionPage() {
       </div>
       {loading ? <div className="py-10 text-center text-xs text-[#718096]">Loading production entries…</div>
       : entries.length === 0 ? <div className="py-12 text-center text-xs text-[#718096]">No production entries yet. Fill in the form above and save.</div>
-      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[1080px] text-left text-xs">
-          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample order</th><th className="px-4 py-3">Rev</th><th className="px-4 py-3">NPD · Style</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Size</th><th className="px-4 py-3">Stage</th><th className="px-4 py-3">Pairs</th><th className="px-4 py-3">Actual date</th><th className="px-4 py-3">Photos</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+      : <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[1280px] text-left text-xs">
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Sample order</th><th className="px-4 py-3">Rev</th><th className="px-4 py-3">NPD · Style</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Size</th><th className="px-4 py-3">Stage</th><th className="px-4 py-3">Pairs</th><th className="px-4 py-3">Actual date</th><th className="px-4 py-3">Photos</th><th className="px-4 py-3">Testing &amp; QC</th><th className="px-4 py-3">Customer feedback</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>{entries.map(en => <tr key={en.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${en.id === form.id ? "bg-[#f4f8fc]" : ""}`}>
             <td className="px-4 py-3 font-semibold text-[#243447]">{en.sampleOrder || "—"}</td>
             <td className="px-4 py-3 text-[#34465a]">{en.revision}</td>
@@ -227,6 +223,16 @@ export default function SampleProductionPage() {
             <td className="px-4 py-3 text-[#34465a]">{en.producedPairs}/{en.plannedPairs}</td>
             <td className="px-4 py-3 text-[#718096]">{en.actualCompletionDate || "—"}</td>
             <td className="px-4 py-3">{en.photos?.length ? <div className="flex -space-x-2">{en.photos.slice(0, 3).map(p => p.url ? <img key={p.id} src={p.url} alt="" className="h-7 w-7 rounded border border-white object-cover" /> : null)}{en.photos.length > 3 && <span className="grid h-7 w-7 place-items-center rounded-full border border-white bg-[#eef3f8] text-[9px] font-bold text-[#527da4]">+{en.photos.length - 3}</span>}</div> : <span className="text-[10px] text-[#8795a5]">—</span>}</td>
+            <td className="px-4 py-3">
+              <button onClick={() => navigate(`/${pageToSlug["Testing & QC"]}?entry=${en.id}`)} className="inline-flex items-center gap-1 rounded-md border border-[#d7e1ec] px-2 py-1 text-[10px] font-semibold text-[#527da4] hover:bg-blue-50" title={en.qcResult ? `Latest QC: ${en.qcResult}` : "No QC recorded yet — open Testing & QC for this sample order"}>
+                <ClipboardCheck size={12} />{en.qcResult ? en.qcResult.replace(" / rework required", "") : "Open"}
+              </button>
+            </td>
+            <td className="px-4 py-3">
+              <button onClick={() => navigate(`/${pageToSlug["Customer Feedback"]}?entry=${en.id}`)} className="inline-flex items-center gap-1 rounded-md border border-[#d7e1ec] px-2 py-1 text-[10px] font-semibold text-[#527da4] hover:bg-blue-50" title={en.feedbackDecision ? `Latest decision: ${en.feedbackDecision}` : "No feedback recorded yet — open Customer Feedback for this sample order"}>
+                <MessageSquare size={12} />{en.feedbackDecision ? en.feedbackDecision.replace(" / revision required", "") : "Open"}
+              </button>
+            </td>
             <td className="px-4 py-3"><select value={en.status} onChange={e => void changeStatus(en, e.target.value)} className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${tone(en.status) === "green" ? "bg-emerald-50 text-emerald-700" : tone(en.status) === "red" ? "bg-rose-50 text-rose-700" : tone(en.status) === "amber" ? "bg-amber-50 text-amber-700" : tone(en.status) === "blue" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
             <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
               <button onClick={() => openEntry(en)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>

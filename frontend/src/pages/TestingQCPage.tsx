@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ClipboardCheck, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
@@ -10,9 +11,9 @@ type Tone = "green" | "amber" | "red" | "blue" | "gray";
 type Result = {
   id: number; sampleProductionId: number | null; sampleOrder: string; sampleRevision: number | null; customer: string; styleNumber: string; styleName: string;
   npdRequestId: string; producedQty: number | null; size: string;
-  sampleReference: string; revision: number; testStandard: string; result: string; observations: string; updatedAt?: string;
+  sampleReference: string; revision: number; testStandard: string; result: string; failQty: number; observations: string; updatedAt?: string;
 };
-type ResultForm = { id: number | null; revision: number | null; sampleProductionId: string; sampleReference: string; testStandard: string; result: string; observations: string };
+type ResultForm = { id: number | null; revision: number | null; sampleProductionId: string; sampleReference: string; testStandard: string; result: string; failQty: string; observations: string };
 // A sample production entry (sample order) to test against.
 type SampleOrder = { id: number; sampleOrder: string; revision: number; npdRequestId: string; styleNumber: string; styleName: string; customer: string; size: string; producedPairs: number };
 
@@ -21,7 +22,8 @@ const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2
 const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
 const tone = (s: string): Tone => s === "Pass" ? "green" : s === "Fail / rework required" ? "red" : "amber";
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
-const makeForm = (): ResultForm => ({ id: null, revision: null, sampleProductionId: "", sampleReference: "", testStandard: "", result: "Pending test", observations: "" });
+const makeForm = (): ResultForm => ({ id: null, revision: null, sampleProductionId: "", sampleReference: "", testStandard: "", result: "Pending test", failQty: "", observations: "" });
+const FAIL_RESULT = "Fail / rework required";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
@@ -46,14 +48,34 @@ export default function TestingQCPage() {
 
   // Sample orders come from Sample Production; picking one brings in customer, style, NPD, qty and size.
   const [orders, setOrders] = useState<SampleOrder[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     fetch("/api/sample-production?page=1&limit=100")
       .then(r => (r.ok ? r.json() : Promise.reject()))
       .then(d => setOrders(rowsOf<SampleOrder>(d)))
       .catch(() => setOrders([]));
   }, []);
+
+  // When opened from Sample Production via ?entry=<id>, preselect that sample order in the form.
+  useEffect(() => {
+    const entry = searchParams.get("entry");
+    if (!entry || !orders.length) return;
+    const o = orders.find(x => String(x.id) === entry);
+    if (o) {
+      setForm(f => ({ ...f, sampleProductionId: String(o.id), sampleReference: o.sampleOrder || `${o.npdRequestId} Rev ${o.revision}` }));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    // Clear the param so it doesn't re-trigger on later edits.
+    searchParams.delete("entry");
+    setSearchParams(searchParams, { replace: true });
+  }, [orders, searchParams, setSearchParams]);
   const orderOptions = orders.map(o => ({ value: String(o.id), label: `${o.sampleOrder || "—"} · Rev ${o.revision} · ${o.npdRequestId} · ${o.styleNumber}` }));
   const selectedOrder = orders.find(o => String(o.id) === form.sampleProductionId) || null;
+  const producedQty = selectedOrder ? selectedOrder.producedPairs : null;
+  // Pass summary shown when a failed quantity is entered: produced / (produced - failed) - pass %.
+  const failQtyNum = Math.max(0, Math.floor(Number(form.failQty)) || 0);
+  const passQty = producedQty != null ? Math.max(0, producedQty - failQtyNum) : null;
+  const passPct = producedQty && producedQty > 0 && passQty != null ? Math.round((passQty / producedQty) * 100) : null;
   function pickOrder(value: string) {
     const o = orders.find(x => String(x.id) === value);
     setForm(f => ({ ...f, sampleProductionId: value, sampleReference: o ? (o.sampleOrder || `${o.npdRequestId} Rev ${o.revision}`) : "" }));
@@ -86,11 +108,16 @@ export default function TestingQCPage() {
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
   function newResult() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
-  function openResult(r: Result) { setForm({ id: r.id, revision: r.revision, sampleProductionId: r.sampleProductionId ? String(r.sampleProductionId) : "", sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function openResult(r: Result) { setForm({ id: r.id, revision: r.revision, sampleProductionId: r.sampleProductionId ? String(r.sampleProductionId) : "", sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, failQty: r.failQty ? String(r.failQty) : "", observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
   async function recordResult(e?: FormEvent) {
     e?.preventDefault();
     if (!form.sampleProductionId && !form.sampleReference.trim()) { toast("Select a sample order number.", "error"); return; }
+    if (form.result === FAIL_RESULT) {
+      const qty = Math.floor(Number(form.failQty));
+      if (!Number.isFinite(qty) || qty <= 0) { toast("Enter the failed quantity.", "error"); return; }
+      if (producedQty != null && qty > producedQty) { toast(`Failed quantity cannot exceed produced quantity (${producedQty}).`, "error"); return; }
+    }
     setBusy(true);
     try {
       // Saving never overwrites: every save creates a new record and the server assigns
@@ -170,10 +197,29 @@ export default function TestingQCPage() {
           <span className={labelClass}>Result</span>
           <div className="space-y-2">
             {RESULTS.map(r => <label key={r} className="flex cursor-pointer items-center gap-2 text-[12px] text-[#34465a]">
-              <input type="radio" name="qc-result" checked={form.result === r} onChange={() => set("result", r)} className="h-4 w-4 accent-[#527da4]" />{r}
+              <input type="radio" name="qc-result" checked={form.result === r} onChange={() => setForm(o => ({ ...o, result: r, failQty: r === FAIL_RESULT ? o.failQty : "" }))} className="h-4 w-4 accent-[#527da4]" />{r}
             </label>)}
           </div>
         </div>
+
+        {/* On Fail / rework required, capture an integer failed quantity (≤ produced quantity) and show the pass rate. */}
+        {form.result === FAIL_RESULT && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
+          <Field label={`Failed quantity (pairs)${producedQty != null ? ` · max ${producedQty}` : ""}`}>
+            <input type="number" min="1" step="1" max={producedQty ?? undefined} className={inputClass} value={form.failQty}
+              onChange={e => {
+                let v = e.target.value.replace(/[^0-9]/g, "");
+                if (producedQty != null && v !== "" && Number(v) > producedQty) v = String(producedQty);
+                set("failQty", v);
+              }} placeholder="e.g. 2" />
+          </Field>
+          {producedQty == null
+            ? <div className="mt-2 text-[11px] font-semibold text-rose-600">Select a sample order above to load its produced quantity.</div>
+            : form.failQty !== "" && passQty != null && passPct != null && <div className="mt-3 text-center">
+                <span className="inline-block rounded-lg bg-white px-4 py-2 text-[24px] font-extrabold text-emerald-700 shadow-sm ring-1 ring-emerald-200">
+                  {producedQty}/{passQty} - {passPct}% pass
+                </span>
+              </div>}
+        </div>}
 
         <div className="mt-3"><Field label="Test observations"><textarea rows={3} className={inputClass} value={form.observations} onChange={e => set("observations", e.target.value)} placeholder="Record measured values, acceptance limits and defects" /></Field></div>
 

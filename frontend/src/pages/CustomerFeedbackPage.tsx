@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { MessageSquare, Trash2 } from "lucide-react";
 import { Badge, Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
@@ -13,15 +14,16 @@ type SampleInfo = {
   producedQty: number | null; npdRequestId: string; styleNumber: string; styleName: string;
 };
 type SampleOpt = SampleInfo & { id: number; label: string; sampleReference: string };
-type Feedback = SampleInfo & { id: number; productionEntryId: number | null; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string; updatedAt?: string };
-type FeedbackForm = { id: number | null; productionEntryId: string; sampleReference: string; decision: string; feedbackDetails: string; followUpOwner: string };
+type Feedback = SampleInfo & { id: number; productionEntryId: number | null; sampleReference: string; decision: string; rejectQty: number; feedbackDetails: string; followUpOwner: string; updatedAt?: string };
+type FeedbackForm = { id: number | null; productionEntryId: string; sampleReference: string; decision: string; rejectQty: string; feedbackDetails: string; followUpOwner: string };
 
 const DECISIONS = ["Approved", "Under review", "Rejected / revision required"];
+const REJECT_DECISION = "Rejected / revision required";
 const inputClass = "w-full rounded-lg border border-[#ccd6e0] bg-white px-3 py-2.5 text-[12px] text-[#243447] outline-none transition placeholder:text-[#8a97a5] focus:border-[#527da4] focus:ring-2 focus:ring-[#e4edf6]";
 const labelClass = "mb-1.5 block text-[11px] font-semibold text-[#526274]";
 const tone = (s: string): Tone => s === "Approved" ? "green" : s === "Rejected / revision required" ? "red" : "amber";
 const rowsOf = <T,>(d: unknown): T[] => Array.isArray(d) ? (d as T[]) : d && typeof d === "object" && Array.isArray((d as { data?: unknown }).data) ? (d as { data: T[] }).data : [];
-const makeForm = (): FeedbackForm => ({ id: null, productionEntryId: "", sampleReference: "", decision: "Under review", feedbackDetails: "", followUpOwner: "" });
+const makeForm = (): FeedbackForm => ({ id: null, productionEntryId: "", sampleReference: "", decision: "Under review", rejectQty: "", feedbackDetails: "", followUpOwner: "" });
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block min-w-0"><span className={labelClass}>{label}</span>{children}</label>;
@@ -45,11 +47,25 @@ export default function CustomerFeedbackPage() {
 
   const set = <K extends keyof FeedbackForm>(k: K, v: FeedbackForm[K]) => setForm(o => ({ ...o, [k]: v }));
 
+  const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     fetch("/api/customer-feedback/options").then(r => (r.ok ? r.json() : Promise.reject()))
       .then(d => { setSamples(Array.isArray(d.samples) ? d.samples : []); setOwners(Array.isArray(d.owners) ? d.owners : []); })
       .catch(() => { setSamples([]); setOwners([]); });
   }, []);
+
+  // When opened from Sample Production via ?entry=<id>, preselect that submitted sample in the form.
+  useEffect(() => {
+    const entry = searchParams.get("entry");
+    if (!entry || !samples.length) return;
+    const s = samples.find(x => String(x.id) === entry);
+    if (s) {
+      setForm(o => ({ ...o, productionEntryId: String(s.id), sampleReference: s.sampleReference }));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    searchParams.delete("entry");
+    setSearchParams(searchParams, { replace: true });
+  }, [samples, searchParams, setSearchParams]);
 
   const loadSummary = useCallback(() => {
     fetch("/api/customer-feedback/summary").then(r => (r.ok ? r.json() : Promise.reject())).then(setSummary).catch(() => setSummary(null));
@@ -70,6 +86,11 @@ export default function CustomerFeedbackPage() {
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
   const selected = samples.find(s => String(s.id) === form.productionEntryId) || null;
+  const producedQty = selected && selected.producedQty != null ? selected.producedQty : null;
+  // Accepted summary shown when a rejected quantity is entered: produced / (produced - rejected) - accepted %.
+  const rejectQtyNum = Math.max(0, Math.floor(Number(form.rejectQty)) || 0);
+  const acceptQty = producedQty != null ? Math.max(0, producedQty - rejectQtyNum) : null;
+  const acceptPct = producedQty && producedQty > 0 && acceptQty != null ? Math.round((acceptQty / producedQty) * 100) : null;
 
   function pickSample(value: string) {
     const s = samples.find(x => String(x.id) === value);
@@ -78,19 +99,24 @@ export default function CustomerFeedbackPage() {
 
   function newFeedback() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function openFeedback(f: Feedback) {
-    setForm({ id: f.id, productionEntryId: f.productionEntryId ? String(f.productionEntryId) : "", sampleReference: f.sampleReference, decision: f.decision, feedbackDetails: f.feedbackDetails, followUpOwner: f.followUpOwner });
+    setForm({ id: f.id, productionEntryId: f.productionEntryId ? String(f.productionEntryId) : "", sampleReference: f.sampleReference, decision: f.decision, rejectQty: f.rejectQty ? String(f.rejectQty) : "", feedbackDetails: f.feedbackDetails, followUpOwner: f.followUpOwner });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function saveFeedback(e?: FormEvent) {
     e?.preventDefault();
     if (!form.sampleReference.trim()) { toast("Select the submitted sample.", "error"); return; }
+    if (form.decision === REJECT_DECISION) {
+      const qty = Math.floor(Number(form.rejectQty));
+      if (!Number.isFinite(qty) || qty <= 0) { toast("Enter the rejected quantity.", "error"); return; }
+      if (producedQty != null && qty > producedQty) { toast(`Rejected quantity cannot exceed produced quantity (${producedQty}).`, "error"); return; }
+    }
     setBusy(true);
     try {
       const isEdit = Boolean(form.id);
       const body = {
         productionEntryId: form.productionEntryId ? Number(form.productionEntryId) : null,
-        sampleReference: form.sampleReference, decision: form.decision, feedbackDetails: form.feedbackDetails, followUpOwner: form.followUpOwner,
+        sampleReference: form.sampleReference, decision: form.decision, rejectQty: form.rejectQty, feedbackDetails: form.feedbackDetails, followUpOwner: form.followUpOwner,
       };
       const r = await fetch(isEdit ? `/api/customer-feedback/${form.id}` : "/api/customer-feedback", {
         method: isEdit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -166,10 +192,29 @@ export default function CustomerFeedbackPage() {
           <span className={labelClass}>Customer decision</span>
           <div className="space-y-2">
             {DECISIONS.map(d => <label key={d} className="flex cursor-pointer items-center gap-2 text-[12px] text-[#34465a]">
-              <input type="radio" name="cf-decision" checked={form.decision === d} onChange={() => set("decision", d)} className="h-4 w-4 accent-[#527da4]" />{d}
+              <input type="radio" name="cf-decision" checked={form.decision === d} onChange={() => setForm(o => ({ ...o, decision: d, rejectQty: d === REJECT_DECISION ? o.rejectQty : "" }))} className="h-4 w-4 accent-[#527da4]" />{d}
             </label>)}
           </div>
         </div>
+
+        {/* On rejection, capture an integer rejected quantity (≤ produced quantity) and show the accepted rate. */}
+        {form.decision === REJECT_DECISION && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
+          <Field label={`Rejected quantity (pairs)${producedQty != null ? ` · max ${producedQty}` : ""}`}>
+            <input type="number" min="1" step="1" max={producedQty ?? undefined} className={inputClass} value={form.rejectQty}
+              onChange={e => {
+                let v = e.target.value.replace(/[^0-9]/g, "");
+                if (producedQty != null && v !== "" && Number(v) > producedQty) v = String(producedQty);
+                set("rejectQty", v);
+              }} placeholder="e.g. 2" />
+          </Field>
+          {producedQty == null
+            ? <div className="mt-2 text-[11px] font-semibold text-rose-600">Select a submitted sample above to load its produced quantity.</div>
+            : form.rejectQty !== "" && acceptQty != null && acceptPct != null && <div className="mt-3 text-center">
+                <span className="inline-block rounded-lg bg-white px-4 py-2 text-[24px] font-extrabold text-emerald-700 shadow-sm ring-1 ring-emerald-200">
+                  {producedQty}/{acceptQty} - {acceptPct}% accepted
+                </span>
+              </div>}
+        </div>}
 
         <div className="mt-3"><Field label="Feedback details"><textarea rows={3} className={inputClass} value={form.feedbackDetails} onChange={e => set("feedbackDetails", e.target.value)} placeholder="Fit, appearance, colour, construction, pricing or customer comments" /></Field></div>
 

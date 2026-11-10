@@ -30,10 +30,19 @@ const shape = (row) => ({
   revision: Number(row.revision || 1),
   testStandard: row.test_standard || "",
   result: row.result,
+  failQty: row.fail_qty == null ? 0 : Number(row.fail_qty),
   observations: row.observations || "",
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
+
+// fail_qty only applies to "Fail / rework required"; it is forced to 0 for other results.
+const failQtyOf = (b) => {
+  const result = RESULTS.includes(b.result) ? b.result : "Pending test";
+  if (result !== "Fail / rework required") return 0;
+  const n = Math.floor(Number(b.failQty));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
 
 const fields = (b) => [
   Number(b.sampleProductionId) || null,
@@ -41,6 +50,7 @@ const fields = (b) => [
   String(b.testStandard || "").trim(),
   RESULTS.includes(b.result) ? b.result : "Pending test",
   String(b.observations || "").trim(),
+  failQtyOf(b),
 ];
 
 // Paginated list: { data, pagination }.
@@ -111,8 +121,8 @@ router.post("/", async (req, res) => {
     const values = fields(b);
     const [spId, sampleRef] = values;
     const [result] = await pool.execute(
-      `INSERT INTO testing_qc_results (sample_production_id, sample_reference, test_standard, result, observations, revision)
-       SELECT ?, ?, ?, ?, ?, COALESCE(MAX(revision), 0) + 1 FROM testing_qc_results
+      `INSERT INTO testing_qc_results (sample_production_id, sample_reference, test_standard, result, observations, fail_qty, revision)
+       SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(revision), 0) + 1 FROM testing_qc_results
        WHERE (? IS NOT NULL AND sample_production_id = ?) OR (? IS NULL AND sample_production_id IS NULL AND sample_reference = ?)`,
       [...values, spId, spId, spId, sampleRef]
     );
@@ -128,7 +138,7 @@ router.put("/:id", async (req, res) => {
   try {
     const b = req.body || {};
     const [result] = await pool.execute(
-      "UPDATE testing_qc_results SET sample_production_id=?, sample_reference=?, test_standard=?, result=?, observations=? WHERE id=?",
+      "UPDATE testing_qc_results SET sample_production_id=?, sample_reference=?, test_standard=?, result=?, observations=?, fail_qty=? WHERE id=?",
       [...fields(b), req.params.id]
     );
     if (!result.affectedRows) {

@@ -34,11 +34,20 @@ const shape = (row) => ({
   ...sampleInfo(row),
   sampleReference: row.sample_reference || "",
   decision: row.decision,
+  rejectQty: row.reject_qty == null ? 0 : Number(row.reject_qty),
   feedbackDetails: row.feedback_details || "",
   followUpOwner: row.follow_up_owner || "",
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
+
+// reject_qty only applies to "Rejected / revision required"; forced to 0 for other decisions.
+const rejectQtyOf = (b) => {
+  const decision = DECISIONS.includes(b.decision) ? b.decision : "Under review";
+  if (decision !== "Rejected / revision required") return 0;
+  const n = Math.floor(Number(b.rejectQty));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
 
 const fields = (b) => [
   b.productionEntryId ? Number(b.productionEntryId) : null,
@@ -46,6 +55,7 @@ const fields = (b) => [
   DECISIONS.includes(b.decision) ? b.decision : "Under review",
   String(b.feedbackDetails || "").trim(),
   String(b.followUpOwner || "").trim(),
+  rejectQtyOf(b),
 ];
 
 // Options for the form: submitted samples (production entries) + follow-up owners (users).
@@ -136,7 +146,7 @@ router.post("/", async (req, res) => {
     const b = req.body || {};
     if (!String(b.sampleReference || "").trim()) return res.status(400).json({ error: "Select the submitted sample." });
     const [result] = await pool.execute(
-      "INSERT INTO customer_feedback (production_entry_id, sample_reference, decision, feedback_details, follow_up_owner) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO customer_feedback (production_entry_id, sample_reference, decision, feedback_details, follow_up_owner, reject_qty) VALUES (?, ?, ?, ?, ?, ?)",
       fields(b)
     );
     const [rows] = await pool.query(`${SELECT} WHERE f.id = ?`, [result.insertId]);
@@ -151,7 +161,7 @@ router.put("/:id", async (req, res) => {
   try {
     const b = req.body || {};
     const [result] = await pool.execute(
-      "UPDATE customer_feedback SET production_entry_id=?, sample_reference=?, decision=?, feedback_details=?, follow_up_owner=? WHERE id=?",
+      "UPDATE customer_feedback SET production_entry_id=?, sample_reference=?, decision=?, feedback_details=?, follow_up_owner=?, reject_qty=? WHERE id=?",
       [...fields(b), req.params.id]
     );
     if (!result.affectedRows) {

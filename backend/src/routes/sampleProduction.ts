@@ -25,8 +25,15 @@ const dateOnly = (v) => {
 const toInt = (v) => Math.max(0, Math.round(Number(v) || 0));
 
 // Joins the sample plan so the entry carries the inherited NPD / style / planned date.
+// Joins the sample plan so the entry carries the inherited NPD / style / planned date.
+// The correlated subqueries surface the latest Testing & QC result and Customer Feedback
+// linked to this production entry (for the NPD style), so the list can deep-link to them.
 const SELECT = `SELECT e.*, p.sample_stage AS plan_stage, p.planned_completion_date,
-  n.request_code AS npd_request_id, n.customer AS npd_customer, s.id AS style_id, s.style_number, s.style_name, s.size_range AS style_size
+  n.request_code AS npd_request_id, n.customer AS npd_customer, s.id AS style_id, s.style_number, s.style_name, s.size_range AS style_size,
+  (SELECT q.id FROM testing_qc_results q WHERE q.sample_production_id = e.id ORDER BY q.revision DESC, q.id DESC LIMIT 1) AS qc_id,
+  (SELECT q.result FROM testing_qc_results q WHERE q.sample_production_id = e.id ORDER BY q.revision DESC, q.id DESC LIMIT 1) AS qc_result,
+  (SELECT cf.id FROM customer_feedback cf WHERE cf.production_entry_id = e.id ORDER BY cf.id DESC LIMIT 1) AS feedback_id,
+  (SELECT cf.decision FROM customer_feedback cf WHERE cf.production_entry_id = e.id ORDER BY cf.id DESC LIMIT 1) AS feedback_decision
   FROM sample_production_entries e
   JOIN sample_plans p ON p.id = e.sample_plan_id
   JOIN npd_requests n ON n.id = p.npd_request_id
@@ -52,6 +59,11 @@ const shape = (row, photos = []) => ({
   actualCompletionDate: dateOnly(row.actual_completion_date),
   remarks: row.remarks || "",
   status: row.status,
+  // Cross-feature links for the saved entries list (null when nothing recorded yet).
+  qcId: row.qc_id ? Number(row.qc_id) : null,
+  qcResult: row.qc_result || null,
+  feedbackId: row.feedback_id ? Number(row.feedback_id) : null,
+  feedbackDecision: row.feedback_decision || null,
   photos,
   updatedAt: row.updated_at,
 });
