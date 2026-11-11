@@ -46,6 +46,11 @@ export default function TestingQCPage() {
 
   const set = <K extends keyof ResultForm>(k: K, v: ResultForm[K]) => setForm(o => ({ ...o, [k]: v }));
 
+  // When opened from Sample Production via ?entry=<id>, the page is view-only (read-only).
+  // `hasResult` tells whether a QC result was actually recorded for that sample order.
+  const [viewOnly, setViewOnly] = useState(false);
+  const [hasResult, setHasResult] = useState(false);
+
   // Sample orders come from Sample Production; picking one brings in customer, style, NPD, qty and size.
   const [orders, setOrders] = useState<SampleOrder[]>([]);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -56,19 +61,37 @@ export default function TestingQCPage() {
       .catch(() => setOrders([]));
   }, []);
 
-  // When opened from Sample Production via ?entry=<id>, preselect that sample order in the form.
+  // When opened from Sample Production via ?entry=<id>, show the latest QC result for that
+  // sample order read-only. If no result was recorded yet, the form stays disabled.
   useEffect(() => {
     const entry = searchParams.get("entry");
-    if (!entry || !orders.length) return;
-    const o = orders.find(x => String(x.id) === entry);
-    if (o) {
-      setForm(f => ({ ...f, sampleProductionId: String(o.id), sampleReference: o.sampleOrder || `${o.npdRequestId} Rev ${o.revision}` }));
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-    // Clear the param so it doesn't re-trigger on later edits.
+    if (!entry) return;
+    setViewOnly(true);
+    let cancelled = false;
+    (async () => {
+      try {
+        const prod = await fetch(`/api/sample-production/${entry}`).then(r => (r.ok ? r.json() : Promise.reject()));
+        if (cancelled) return;
+        if (prod?.qcId) {
+          const qc: Result = await fetch(`/api/testing-qc/${prod.qcId}`).then(r => (r.ok ? r.json() : Promise.reject()));
+          if (cancelled) return;
+          setForm({ id: qc.id, revision: qc.revision, sampleProductionId: qc.sampleProductionId ? String(qc.sampleProductionId) : String(prod.id), sampleReference: qc.sampleReference, testStandard: qc.testStandard, result: qc.result, failQty: qc.failQty ? String(qc.failQty) : "", observations: qc.observations });
+          setHasResult(true);
+        } else {
+          // No QC recorded yet: show the sample order selected but leave the result empty/disabled.
+          setForm(f => ({ ...f, sampleProductionId: String(prod.id), sampleReference: prod.sampleOrder || `${prod.npdRequestId} Rev ${prod.revision}`, result: "" }));
+          setHasResult(false);
+        }
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch {
+        if (!cancelled) toast("Could not load the QC record for this sample order.", "error");
+      }
+    })();
+    // Clear the param so a later manual action doesn't re-trigger view-only mode.
     searchParams.delete("entry");
     setSearchParams(searchParams, { replace: true });
-  }, [orders, searchParams, setSearchParams]);
+    return () => { cancelled = true; };
+  }, [searchParams, setSearchParams, toast]);
   const orderOptions = orders.map(o => ({ value: String(o.id), label: `${o.sampleOrder || "—"} · Rev ${o.revision} · ${o.npdRequestId} · ${o.styleNumber}` }));
   const selectedOrder = orders.find(o => String(o.id) === form.sampleProductionId) || null;
   const producedQty = selectedOrder ? selectedOrder.producedPairs : null;
@@ -107,11 +130,12 @@ export default function TestingQCPage() {
   useEffect(() => { loadResults(); }, [loadResults]);
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
-  function newResult() { setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
-  function openResult(r: Result) { setForm({ id: r.id, revision: r.revision, sampleProductionId: r.sampleProductionId ? String(r.sampleProductionId) : "", sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, failQty: r.failQty ? String(r.failQty) : "", observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function newResult() { setViewOnly(false); setHasResult(false); setForm(makeForm()); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function openResult(r: Result) { setViewOnly(false); setHasResult(false); setForm({ id: r.id, revision: r.revision, sampleProductionId: r.sampleProductionId ? String(r.sampleProductionId) : "", sampleReference: r.sampleReference, testStandard: r.testStandard, result: r.result, failQty: r.failQty ? String(r.failQty) : "", observations: r.observations }); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
   async function recordResult(e?: FormEvent) {
     e?.preventDefault();
+    if (viewOnly) return;
     if (!form.sampleProductionId && !form.sampleReference.trim()) { toast("Select a sample order number.", "error"); return; }
     if (form.result === FAIL_RESULT) {
       const qty = Math.floor(Number(form.failQty));
@@ -164,7 +188,7 @@ export default function TestingQCPage() {
 
   return <div className="space-y-5 text-[#243447]">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="text-[11px] text-[#718096]">{form.id ? <>Editing result · <span className="font-semibold text-[#527da4]">{form.sampleReference || "—"}</span></> : "New QC result (unsaved)"}</div>
+      <div className="text-[11px] text-[#718096]">{viewOnly ? <>Viewing QC for · <span className="font-semibold text-[#527da4]">{form.sampleReference || "—"}</span> <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">View only</span></> : form.id ? <>Editing result · <span className="font-semibold text-[#527da4]">{form.sampleReference || "—"}</span></> : "New QC result (unsaved)"}</div>
       <Button variant="primary" onClick={newResult}>＋ New Testing & QC</Button>
     </div>
 
@@ -175,14 +199,17 @@ export default function TestingQCPage() {
     </div>
 
     <Card title="Sample testing & quality">
+      {viewOnly && <div className={`mb-4 rounded-lg border px-3 py-2 text-[11px] font-semibold ${hasResult ? "border-blue-200 bg-blue-50 text-blue-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}>
+        {hasResult ? "Opened from Sample Production — this QC record is read-only. Use “New Testing & QC” to record a new result." : "No QC result has been recorded for this sample order yet. The form is disabled in view-only mode — use “New Testing & QC” to add one."}
+      </div>}
       <form onSubmit={recordResult}>
         <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
           <Field label="Sample order number (from Sample Production)">
-            <SearchSelect className={inputClass} value={form.sampleProductionId} onChange={pickOrder} options={orderOptions}
+            <SearchSelect className={inputClass} disabled={viewOnly} value={form.sampleProductionId} onChange={pickOrder} options={orderOptions}
               placeholder={orders.length ? "Select sample order" : form.sampleReference || "No sample production entries yet"} />
           </Field>
           <Field label="Test standard">
-            <SearchSelect className={inputClass} master="Test Standard" value={form.testStandard} onChange={v => set("testStandard", v)} options={standards} placeholder={standards.length ? "Select test standard" : "No test standards in master data"} />
+            <SearchSelect className={inputClass} disabled={viewOnly} master="Test Standard" value={form.testStandard} onChange={v => set("testStandard", v)} options={standards} placeholder={standards.length ? "Select test standard" : "No test standards in master data"} />
           </Field>
           {/* Read-only details brought in from the selected sample order. */}
           <Field label="Customer"><input className={inputClass} disabled value={selectedOrder?.customer || ""} placeholder="From sample order" /></Field>
@@ -196,16 +223,17 @@ export default function TestingQCPage() {
         <div className="mt-3">
           <span className={labelClass}>Result</span>
           <div className="space-y-2">
-            {RESULTS.map(r => <label key={r} className="flex cursor-pointer items-center gap-2 text-[12px] text-[#34465a]">
-              <input type="radio" name="qc-result" checked={form.result === r} onChange={() => setForm(o => ({ ...o, result: r, failQty: r === FAIL_RESULT ? o.failQty : "" }))} className="h-4 w-4 accent-[#527da4]" />{r}
+            {RESULTS.map(r => <label key={r} className={`flex items-center gap-2 text-[12px] text-[#34465a] ${viewOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
+              <input type="radio" name="qc-result" disabled={viewOnly} checked={form.result === r} onChange={() => setForm(o => ({ ...o, result: r, failQty: r === FAIL_RESULT ? o.failQty : "" }))} className="h-4 w-4 accent-[#527da4]" />{r}
             </label>)}
           </div>
+          {viewOnly && !hasResult && <div className="mt-2 text-[11px] font-semibold text-amber-700">No result entered.</div>}
         </div>
 
         {/* On Fail / rework required, capture an integer failed quantity (≤ produced quantity) and show the pass rate. */}
         {form.result === FAIL_RESULT && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
           <Field label={`Failed quantity (pairs)${producedQty != null ? ` · max ${producedQty}` : ""}`}>
-            <input type="number" min="1" step="1" max={producedQty ?? undefined} className={inputClass} value={form.failQty}
+            <input type="number" min="1" step="1" max={producedQty ?? undefined} disabled={viewOnly} className={inputClass} value={form.failQty}
               onChange={e => {
                 let v = e.target.value.replace(/[^0-9]/g, "");
                 if (producedQty != null && v !== "" && Number(v) > producedQty) v = String(producedQty);
@@ -221,11 +249,11 @@ export default function TestingQCPage() {
               </div>}
         </div>}
 
-        <div className="mt-3"><Field label="Test observations"><textarea rows={3} className={inputClass} value={form.observations} onChange={e => set("observations", e.target.value)} placeholder="Record measured values, acceptance limits and defects" /></Field></div>
+        <div className="mt-3"><Field label="Test observations"><textarea rows={3} disabled={viewOnly} className={inputClass} value={form.observations} onChange={e => set("observations", e.target.value)} placeholder="Record measured values, acceptance limits and defects" /></Field></div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" type="submit" disabled={busy}><ClipboardCheck size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Save as new revision" : "Record QC result"}</Button>
-          {form.id && <Button onClick={newResult}>Cancel edit</Button>}
+          {!viewOnly && <Button variant="primary" type="submit" disabled={busy}><ClipboardCheck size={14} className="mr-1.5 inline" />{busy ? "Saving…" : form.id ? "Save as new revision" : "Record QC result"}</Button>}
+          {(form.id || viewOnly) && <Button onClick={newResult}>{viewOnly ? "Close view" : "Cancel edit"}</Button>}
         </div>
       </form>
     </Card>

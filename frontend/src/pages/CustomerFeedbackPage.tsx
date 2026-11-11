@@ -211,7 +211,7 @@ export default function CustomerFeedbackPage() {
             ? <div className="mt-2 text-[11px] font-semibold text-rose-600">Select a submitted sample above to load its produced quantity.</div>
             : form.rejectQty !== "" && acceptQty != null && acceptPct != null && <div className="mt-3 text-center">
                 <span className="inline-block rounded-lg bg-white px-4 py-2 text-[24px] font-extrabold text-emerald-700 shadow-sm ring-1 ring-emerald-200">
-                  {producedQty}/{acceptQty} - {acceptPct}% accepted
+                  {producedQty}/{acceptQty} - {acceptPct}% pass
                 </span>
               </div>}
         </div>}
