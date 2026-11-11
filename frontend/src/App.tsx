@@ -17,7 +17,7 @@ import SampleProductionPage from "./pages/SampleProductionPage";
 import TestingQCPage from "./pages/TestingQCPage";
 import CustomerFeedbackPage from "./pages/CustomerFeedbackPage";
 import ApprovalsReleasePage from "./pages/ApprovalsReleasePage";
-import ReportsAnalyticsPage from "./pages/ReportsAnalyticsPage";
+import ReportsAnalyticsPage, { GanttReportPage, WipReportPage, CriticalPathReportPage } from "./pages/ReportsAnalyticsPage";
 import MasterDataPage from "./pages/MasterDataPage";
 import { ToastProvider, useToast } from "./components/ToastProvider";
 import type { ComponentType } from "react";
@@ -35,7 +35,8 @@ function Shell(){
  const isMaster=location.pathname.startsWith("/master-data");
  const isNpdRequest=location.pathname.startsWith("/npd-request");
  const isUsers=location.pathname.startsWith("/user-management");
- const active=isMaster?"Master Data":isNpdRequest?"NPD Request":isUsers?"User Management":(slugToPage[location.pathname.replace(/^\//,"")]||"Dashboard");
+ const isReports=location.pathname.startsWith("/reports-and-analytics");
+ const active=isMaster?"Master Data":isNpdRequest?"NPD Request":isUsers?"User Management":isReports?"Reports & Analytics":(slugToPage[location.pathname.replace(/^\//,"")]||"Dashboard");
  // Shell is not rendered by the :master route, so useParams() is empty here.
  // Derive the master slug straight from the pathname (/master-data/<slug>).
  const masterSlug=params.master||location.pathname.split("/")[2]||"";
@@ -72,6 +73,9 @@ function Shell(){
      <Route path="/master-data" element={<Navigate to={`/master-data/${masterToSlug[masterNames[0]]}`} replace/>}/>
      <Route path="/master-data/:master" element={<MasterDataPage key={activeMaster} activeMaster={activeMaster} onSelectMaster={goToMaster}/>}/>
      <Route path="/npd-request/:id" element={<NPDRequestById/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/gantt`} element={<GanttReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/npd-wip`} element={<WipReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/critical-path`} element={<CriticalPathReportPage/>}/>
      {user?.isAdmin&&<Route path="/user-management" element={<UsersPage/>}/>}
      {Object.keys(pages).map(name=><Route key={name} path={`/${pageToSlug[name]}`} element={<RenderPage name={name} pages={pages}/>}/>)}
      <Route path="*" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>

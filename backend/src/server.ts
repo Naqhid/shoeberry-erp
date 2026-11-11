@@ -18,6 +18,7 @@ import bomRouter from "./routes/bom.js";
 import techPacksRouter from "./routes/techPacks.js";
 import authRouter from "./routes/auth.js";
 import usersRouter from "./routes/users.js";
+import reportsRouter from "./routes/reports.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -83,6 +84,9 @@ app.use("/api/bom", bomRouter);
 
 // Tech packs: versioned per style with the PDF stored in MySQL; approved via Approvals & Release.
 app.use("/api/tech-packs", techPacksRouter);
+
+// Reports & Analytics: read-only report data (e.g. planning Gantt chart).
+app.use("/api/reports", reportsRouter);
 
 const masters = {
   plm_ped_setup: { search: ['code', 'name', 'business_unit', 'additional_rules'], sort: ['id', 'code', 'name', 'business_unit', 'status', 'effective_from', 'created_at'], fields: ['code', 'name', 'business_unit', 'status', 'effective_from', 'additional_rules'] },
