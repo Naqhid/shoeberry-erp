@@ -259,7 +259,7 @@ export default function TechPackPage() {
     <div className="grid items-start gap-4 xl:grid-cols-2">
       <Card title="Tech pack overview" action={form.id ? <Badge tone={toneOf(form.status)}>{form.status}</Badge> : undefined}>
         <div className="flex h-[170px] flex-col items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#dbe3eb] to-[#f8fafc] p-3 text-center">
-          {cover ? <img src={cover} alt="Style visual" className="h-[115px] max-w-full object-contain" /> : <ImagePlus size={40} className="text-[#9db0c3]" />}
+          {cover ? <img loading="lazy" decoding="async" src={cover} alt="Style visual" className="h-[115px] max-w-full object-contain" /> : <ImagePlus size={40} className="text-[#9db0c3]" />}
           <div className="mt-2 text-[12px] font-bold text-[#344d65]">Footwear technical pack visual</div>
           <div className="text-[10px] text-[#718096]">{cover ? "From the style's colourway library" : form.styleId ? "No colourway image for this style yet" : "Select a style to load its visual"}</div>
         </div>

@@ -167,7 +167,7 @@ export default function StyleColourwaysPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           {colourways.length === 0 && <div className="sm:col-span-2 flex min-h-[180px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c6d2de] bg-[#f8fafc] p-5 text-center"><ShoeIllustration /><div className="mt-2 text-[12px] font-bold text-[#344d65]">No colourways yet</div><div className="mt-0.5 text-[10px] text-[#718096]">Add colourways with colour codes, references and image.</div></div>}
           {colourways.map(cw => <div key={cw.id} className="relative flex min-h-[180px] flex-col items-center justify-center overflow-hidden rounded-xl border border-[#dce4ec] bg-[#f8fafc] p-3 text-center">
-            {cw.url ? <img src={cw.url} alt={cw.colourwayName} className="h-[120px] w-full object-contain" /> : <ShoeIllustration />}
+            {cw.url ? <img loading="lazy" decoding="async" src={cw.url} alt={cw.colourwayName} className="h-[120px] w-full object-contain" /> : <ShoeIllustration />}
             <div className="mt-2 text-[12px] font-bold text-[#344d65]">{cw.colourwayCode} · {cw.colourwayName}</div>
             <div className="text-[10px] text-[#718096]">{cw.colourReference || "No colour reference"}</div>
             <div className="mt-1"><Badge tone={cw.status === "Approved" ? "green" : cw.status === "Rejected" ? "red" : "amber"}>{cw.status}</Badge></div>

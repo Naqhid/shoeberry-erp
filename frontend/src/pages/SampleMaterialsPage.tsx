@@ -316,7 +316,7 @@ export default function SampleMaterialsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex min-h-[170px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c6d2de] bg-[#f8fafc] p-3 text-center">
-            {preview ? <img src={preview} alt="Material swatch" className="h-[120px] w-full object-contain" /> : <ImagePlus size={38} className="text-[#9db0c3]" />}
+            {preview ? <img loading="lazy" decoding="async" src={preview} alt="Material swatch" className="h-[120px] w-full object-contain" /> : <ImagePlus size={38} className="text-[#9db0c3]" />}
             <div className="mt-2 text-[12px] font-bold text-[#344d65]">Actual material swatch</div>
             <div className="text-[10px] text-[#718096]">{preview ? (imageFile ? "New image — save to store it" : "Stored image") : "No image attached yet"}</div>
           </div>
@@ -340,7 +340,7 @@ export default function SampleMaterialsPage() {
         : colourways.length === 0 ? <div className="py-6 text-xs text-[#718096]">No colourways yet. Add them in Style &amp; Colourways.</div>
         : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {colourways.map(c => <div key={c.id} className="flex items-center gap-3 rounded-xl border border-[#e1e8ef] p-3">
-              {c.url ? <img src={c.url} alt={c.colourwayName} className="h-12 w-12 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />
+              {c.url ? <img loading="lazy" decoding="async" src={c.url} alt={c.colourwayName} className="h-12 w-12 shrink-0 rounded-lg border border-[#dce4ec] object-cover" />
                 : <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">No swatch</div>}
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[12px] font-bold text-[#243447]">{c.colourwayCode} · {c.colourwayName}</div>
@@ -401,7 +401,7 @@ export default function SampleMaterialsPage() {
             </thead>
             <tbody className="divide-y divide-[#edf1f5]">
               {materials.map(m => <tr key={m.id} className="hover:bg-[#f8fafc]">
-                <td className="px-3 py-2.5">{m.url ? <img src={m.url} alt="" className="h-10 w-10 rounded-lg border border-[#dce4ec] object-cover" />
+                <td className="px-3 py-2.5">{m.url ? <img loading="lazy" decoding="async" src={m.url} alt="" className="h-10 w-10 rounded-lg border border-[#dce4ec] object-cover" />
                   : <div className="grid h-10 w-10 place-items-center rounded-lg border border-dashed border-[#c6d2de] bg-[#f8fafc] text-[9px] text-[#9db0c3]">—</div>}</td>
                 <td className="px-3 py-2.5 font-semibold text-[#527da4]">{m.materialCode}</td>
                 <td className="px-3 py-2.5 font-bold text-[#243447]">{m.description}</td>

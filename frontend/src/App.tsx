@@ -1,24 +1,27 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
 import { useAuth } from "./auth/AuthContext";
 import LoginPage from "./pages/LoginPage";
-import UsersPage from "./pages/UsersPage";
-import DashboardPage from "./pages/DashboardPage";
-import NPDTrackerPage from "./pages/NPDTrackerPage";
-import NPDRequestPage from "./pages/NPDRequestPage";
-import StyleColourwaysPage from "./pages/StyleColourwaysPage";
-import SampleMaterialsPage from "./pages/SampleMaterialsPage";
-import SamplePlanningPage from "./pages/SamplePlanningPage";
-import TechSpecificationPage from "./pages/TechSpecificationPage";
-import BomBotPage from "./pages/BomBotPage";
-import TechPackPage from "./pages/TechPackPage";
-import SampleProductionPage from "./pages/SampleProductionPage";
-import TestingQCPage from "./pages/TestingQCPage";
-import CustomerFeedbackPage from "./pages/CustomerFeedbackPage";
-import ApprovalsReleasePage from "./pages/ApprovalsReleasePage";
-import ReportsAnalyticsPage, { GanttReportPage, WipReportPage, CriticalPathReportPage } from "./pages/ReportsAnalyticsPage";
-import MasterDataPage from "./pages/MasterDataPage";
+const UsersPage = lazy(() => import("./pages/UsersPage"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const NPDTrackerPage = lazy(() => import("./pages/NPDTrackerPage"));
+const NPDRequestPage = lazy(() => import("./pages/NPDRequestPage"));
+const StyleColourwaysPage = lazy(() => import("./pages/StyleColourwaysPage"));
+const SampleMaterialsPage = lazy(() => import("./pages/SampleMaterialsPage"));
+const SamplePlanningPage = lazy(() => import("./pages/SamplePlanningPage"));
+const TechSpecificationPage = lazy(() => import("./pages/TechSpecificationPage"));
+const BomBotPage = lazy(() => import("./pages/BomBotPage"));
+const TechPackPage = lazy(() => import("./pages/TechPackPage"));
+const SampleProductionPage = lazy(() => import("./pages/SampleProductionPage"));
+const TestingQCPage = lazy(() => import("./pages/TestingQCPage"));
+const CustomerFeedbackPage = lazy(() => import("./pages/CustomerFeedbackPage"));
+const ApprovalsReleasePage = lazy(() => import("./pages/ApprovalsReleasePage"));
+const ReportsAnalyticsPage = lazy(() => import("./pages/ReportsAnalyticsPage"));
+const GanttReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.GanttReportPage })));
+const WipReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.WipReportPage })));
+const CriticalPathReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.CriticalPathReportPage })));
+const MasterDataPage = lazy(() => import("./pages/MasterDataPage"));
 import { ToastProvider, useToast } from "./components/ToastProvider";
 import type { ComponentType } from "react";
 import { groups, masterNames, masterToSlug, pageToSlug, slugToMaster, slugToPage } from "./nav";
@@ -68,6 +71,7 @@ function Shell(){
   <div className={`min-h-screen transition-all duration-200 ${collapsed?"lg:ml-[76px]":"lg:ml-[270px]"}`}>
    <div className="flex h-[64px] items-center justify-between border-b border-[#dce4ec] bg-white px-5 md:px-8"><div><h1 className="text-[17px] font-bold text-[#142b45]">{active==="Master Data"?activeMaster:active}</h1><div className="mt-0.5 text-[10px] text-[#718096]">{active==="User Management"?"Access Control / User Management":`Product Development & Engineering / ${active==="Master Data"?`Master Data / ${activeMaster}`:active}`}</div></div><div className="flex items-center gap-3"><label className="hidden items-center gap-2 rounded-lg border border-[#dce4ec] bg-[#f8fafc] px-3 py-2 md:flex"><Search size={15} className="text-[#718096]"/><input value={globalSearch} onChange={e=>setGlobalSearch(e.target.value)} placeholder="Search workspace..." className="w-36 bg-transparent text-xs outline-none placeholder:text-[#8a98a9]"/></label><div className="hidden text-right sm:block"><div className="text-[12px] font-semibold text-[#142b45]">{user?.employeeName}</div><div className="text-[10px] text-[#718096]">{user?.roleName}</div></div><div className="grid h-9 w-9 place-items-center rounded-full bg-[#e8eff6] text-xs font-bold text-[#294967]">{(user?.employeeName||"?").split(" ").map(s=>s[0]).join("").slice(0,2).toUpperCase()}</div><button onClick={logout} title="Sign out" className="rounded-lg border border-[#dce4ec] p-2 text-[#718096] hover:bg-rose-50 hover:text-rose-600" aria-label="Sign out"><LogOut size={16}/></button></div></div>
    <main className="mx-auto max-w-[1600px] p-4 md:p-7"><div className="mb-6 flex flex-wrap items-end justify-between gap-3"><div><div className="mb-1 text-[10px] font-bold uppercase tracking-[.19em] text-[#527da4]">{active==="Master Data"?"MASTER SETUP":active==="User Management"?"ACCESS CONTROL":"PRODUCT LIFECYCLE MANAGEMENT"}</div><h2 className="text-[25px] font-bold tracking-[-.03em] text-[#142b45]">{active==="Master Data"?activeMaster:active}</h2><p className="mt-1 max-w-3xl text-[12px] text-[#718096]">{active==="Master Data"?`Manage ${activeMaster.toLowerCase()} reference data used throughout the footwear development workflow.`:active==="User Management"?"Create and manage user accounts and roles. Roles determine who can approve NPD requests.":pageSubtitle(active)}</p></div>{active!=="Master Data"&&active!=="NPD Request"&&active!=="Style & Colourways"&&active!=="Sample Materials"&&active!=="Sample Planning"&&active!=="Tech Specification"&&active!=="BOM"&&active!=="BOT"&&active!=="Tech Pack"&&active!=="User Management"&&<button onClick={()=>active==="Dashboard"?goTo("NPD Request"):toast(`${active}: ready to create a new record.`)} className="rounded-lg bg-[#142b45] px-4 py-2.5 text-[11px] font-bold text-white shadow-sm hover:bg-[#203e5d]">＋ {active==="Dashboard"?"New NPD Request":`New ${active}`}</button>}</div>
+    <Suspense fallback={<div className="py-16 text-center text-sm text-[#718096]">Loading�</div>}>
     <Routes>
      <Route path="/" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
      <Route path="/master-data" element={<Navigate to={`/master-data/${masterToSlug[masterNames[0]]}`} replace/>}/>
@@ -80,6 +84,7 @@ function Shell(){
      {Object.keys(pages).map(name=><Route key={name} path={`/${pageToSlug[name]}`} element={<RenderPage name={name} pages={pages}/>}/>)}
      <Route path="*" element={<Navigate to={`/${pageToSlug["Dashboard"]}`} replace/>}/>
     </Routes>
+    </Suspense>
     <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[#dce4ec] pt-4 text-[10px] text-[#8a98a9]"><span>TexNode PLM · Connected to Master Data API</span><button onClick={()=>goTo("Reports & Analytics")} className="font-bold text-[#527da4] hover:text-[#142b45] hover:underline">View saved data in Reports &amp; Analytics →</button></footer></main>
   </div>
  </div>

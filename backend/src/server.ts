@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import compression from "compression";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -44,9 +45,10 @@ const imageUpload = multer({
   }
 });
 
+app.use(compression());
 app.use(cors());
 app.use(express.json());
-app.use("/uploads", express.static(uploadDir));
+app.use("/uploads", express.static(uploadDir, { maxAge: "7d" }));
 
 // Authentication (login, current user) and admin user/role management.
 app.use("/api/auth", authRouter);
