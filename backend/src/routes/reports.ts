@@ -302,16 +302,16 @@ router.get("/revision-history", async (_req, res) => {
     const [rows] = await pool.query(
       `SELECT * FROM (
          SELECT t.updated_at AS changed_at, CONCAT(s.style_number, ' · ', s.style_name) AS style,
-                'Tech Pack' AS area, CAST(t.revision AS CHAR) AS revision,
-                t.prepared_by AS changed_by, t.revision_notes AS reason
+                'Tech Pack' COLLATE utf8mb4_unicode_ci AS area, CAST(t.revision AS CHAR) COLLATE utf8mb4_unicode_ci AS revision,
+                t.prepared_by COLLATE utf8mb4_unicode_ci AS changed_by, t.revision_notes COLLATE utf8mb4_unicode_ci AS reason
          FROM tech_packs t JOIN styles s ON s.id = t.style_id
          UNION ALL
          SELECT x.updated_at, CONCAT(s.style_number, ' · ', s.style_name),
-                'Tech Specification', CAST(x.revision AS CHAR),
-                '', COALESCE(NULLIF(x.approval_comment, ''), x.engineering_notes)
+                'Tech Specification' COLLATE utf8mb4_unicode_ci, CAST(x.revision AS CHAR) COLLATE utf8mb4_unicode_ci,
+                '' COLLATE utf8mb4_unicode_ci, COALESCE(NULLIF(x.approval_comment, ''), x.engineering_notes) COLLATE utf8mb4_unicode_ci
          FROM tech_specifications x JOIN styles s ON s.id = x.style_id
          UNION ALL
-         SELECT h.updated_at, h.article, h.bom_type, h.revision, '', ''
+         SELECT h.updated_at, h.article COLLATE utf8mb4_unicode_ci, h.bom_type COLLATE utf8mb4_unicode_ci, h.revision COLLATE utf8mb4_unicode_ci, '' COLLATE utf8mb4_unicode_ci, '' COLLATE utf8mb4_unicode_ci
          FROM bom_headers h
        ) h
        ORDER BY changed_at DESC
