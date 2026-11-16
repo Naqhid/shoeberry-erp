@@ -20,6 +20,13 @@ const ApprovalsReleasePage = lazy(() => import("./pages/ApprovalsReleasePage"));
 const ReportsAnalyticsPage = lazy(() => import("./pages/ReportsAnalyticsPage"));
 const GanttReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.GanttReportPage })));
 const WipReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.WipReportPage })));
+const CycleTimeReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.CycleTimeReportPage })));
+const MaterialStatusReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.MaterialStatusReportPage })));
+const ApprovalPendingReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.ApprovalPendingReportPage })));
+const RevisionHistoryReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.RevisionHistoryReportPage })));
+const FirstTimeApprovalReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.FirstTimeApprovalReportPage })));
+const ReleaseReadinessReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.ReleaseReadinessReportPage })));
+const StageTrackerReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.StageTrackerReportPage })));
 const CriticalPathReportPage = lazy(() => import("./pages/ReportsAnalyticsPage").then(m => ({ default: m.CriticalPathReportPage })));
 const MasterDataPage = lazy(() => import("./pages/MasterDataPage"));
 import { ToastProvider, useToast } from "./components/ToastProvider";
@@ -79,6 +86,13 @@ function Shell(){
      <Route path="/npd-request/:id" element={<NPDRequestById/>}/>
      <Route path={`/${pageToSlug["Reports & Analytics"]}/gantt`} element={<GanttReportPage/>}/>
      <Route path={`/${pageToSlug["Reports & Analytics"]}/npd-wip`} element={<WipReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/sample-cycle-time`} element={<CycleTimeReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/material-status`} element={<MaterialStatusReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/customer-approval-pending`} element={<ApprovalPendingReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/revision-history`} element={<RevisionHistoryReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/first-time-approval`} element={<FirstTimeApprovalReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/release-readiness`} element={<ReleaseReadinessReportPage/>}/>
+     <Route path={`/${pageToSlug["Reports & Analytics"]}/stage-tracker`} element={<StageTrackerReportPage/>}/>
      <Route path={`/${pageToSlug["Reports & Analytics"]}/critical-path`} element={<CriticalPathReportPage/>}/>
      {user?.isAdmin&&<Route path="/user-management" element={<UsersPage/>}/>}
      {Object.keys(pages).map(name=><Route key={name} path={`/${pageToSlug[name]}`} element={<RenderPage name={name} pages={pages}/>}/>)}
