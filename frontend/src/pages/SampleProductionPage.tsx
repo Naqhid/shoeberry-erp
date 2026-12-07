@@ -167,7 +167,7 @@ export default function SampleProductionPage() {
             <input className={inputClass} value={selectedPlan ? `${selectedPlan.styleNumber} · ${selectedPlan.styleName}` : ""} placeholder="Inherited from sample plan" disabled />
           </Field>
           <Field label="Stage">
-            <select className={inputClass} value={form.stage} onChange={e => set("stage", e.target.value)}>
+            <select className={inputClass} disabled value={form.stage} onChange={e => set("stage", e.target.value)}>
               {STAGES.map(s => <option key={s}>{s}</option>)}
               {form.stage && !STAGES.includes(form.stage) && <option>{form.stage}</option>}
             </select>

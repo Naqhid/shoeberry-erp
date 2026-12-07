@@ -243,7 +243,7 @@ export default function TestingQCPage() {
           {producedQty == null
             ? <div className="mt-2 text-[11px] font-semibold text-rose-600">Select a sample order above to load its produced quantity.</div>
             : form.failQty !== "" && passQty != null && passPct != null && <div className="mt-3 text-center">
-                <span className="inline-block rounded-lg bg-white px-4 py-2 text-[24px] font-extrabold text-emerald-700 shadow-sm ring-1 ring-emerald-200">
+                <span className={`inline-block rounded-lg px-4 py-2 text-[24px] font-extrabold shadow-sm ring-1 ${passQty === producedQty ? "bg-[#39ff14] text-[#0a3d0a] ring-green-500" : "bg-red-100 text-red-700 ring-red-400"}`}>
                   {producedQty}/{passQty} - {passPct}% pass
                 </span>
               </div>}

@@ -32,6 +32,19 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   const toast = useToast();
   const navigate = useNavigate();
   const isBot = bomType === "BOT";
+  const fullName = isBot ? "BOT (Bill of Tooling)" : "BOM";
+  // Style numbers (with style name + colourways) come from Style & Colourways.
+  const [styleOpts, setStyleOpts] = useState<{ number: string; name: string; colourways: string[] }[]>([]);
+  useEffect(() => {
+    fetch("/api/styles/colourways/all").then(r => (r.ok ? r.json() : Promise.reject())).then(d => {
+      const map = new Map<string, { number: string; name: string; colourways: string[] }>();
+      (Array.isArray(d) ? d : []).forEach((c: { styleNumber: string; styleName: string; colourwayCode: string; colourwayName: string }) => {
+        const e = map.get(c.styleNumber) || { number: c.styleNumber, name: c.styleName, colourways: [] };
+        e.colourways.push(`${c.colourwayCode} ${c.colourwayName}`.trim()); map.set(c.styleNumber, e);
+      });
+      setStyleOpts([...map.values()]);
+    }).catch(() => setStyleOpts([]));
+  }, []);
 
   // ---- Main content (header) records ----
   const [headers, setHeaders] = useState<Header[]>([]);
@@ -99,7 +112,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   function resetHeader() { setHeaderForm(emptyHeader()); }
 
   async function saveHeader() {
-    if (!headerForm.article.trim()) { toast("Article is required.", "error"); return; }
+    if (!headerForm.article.trim()) { toast("Style number is required.", "error"); return; }
     setHeaderBusy(true);
     try {
       const body = { bomType, article: headerForm.article, season: headerForm.season, revision: headerForm.revision, status: headerForm.status };
@@ -117,7 +130,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   }
 
   async function removeHeader(h: Header) {
-    if (!window.confirm(`Delete ${bomType} record for article ${h.article}?`)) return;
+    if (!window.confirm(`Delete ${bomType} record for style ${h.article}?`)) return;
     try {
       const r = await fetch(`${API}/headers/${h.id}`, { method: "DELETE" });
       if (!r.ok && r.status !== 204) throw new Error((await r.json().catch(() => ({}))).error || "Delete failed");
@@ -242,10 +255,14 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
 
   return <div className="space-y-5 text-[#243447]">
     {/* Main content: article / season / revision / status */}
-    <Card title={`${bomType} main content`} action={headerForm.id ? <Button onClick={newRecord}><Plus size={13} className="mr-1 inline" /> New record</Button> : undefined}>
+    <Card title={`${fullName} main content`} action={headerForm.id ? <Button onClick={newRecord}><Plus size={13} className="mr-1 inline" /> New record</Button> : undefined}>
       <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="block"><span className={labelClass}>Article</span>
-          <input className={inputClass} value={headerForm.article} onChange={e => setHeaderField("article", e.target.value)} placeholder="e.g. FW-13910" /></label>
+        <label className="block"><span className={labelClass}>Style number</span>
+          <select className={inputClass} value={headerForm.article} onChange={e => setHeaderField("article", e.target.value)}>
+            <option value="">{styleOpts.length ? "Select style number" : "No styles in Style & Colourways"}</option>
+            {headerForm.article && !styleOpts.some(s => s.number === headerForm.article) && <option value={headerForm.article}>{headerForm.article}</option>}
+            {styleOpts.map(s => <option key={s.number} value={s.number}>{s.number} · {s.name} ({s.colourways.length} colourway{s.colourways.length === 1 ? "" : "s"})</option>)}
+          </select></label>
         <label className="block"><span className={labelClass}>Season</span>
           <input className={inputClass} value={headerForm.season} onChange={e => setHeaderField("season", e.target.value)} placeholder="e.g. SS-26" /></label>
         <label className="block"><span className={labelClass}>Revision</span>
@@ -284,7 +301,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
       </>}
     </Card>}
 
-    {isBot && <Card title={activeHeader ? `BOT lines · ${activeHeader.article}` : "BOT lines"}>
+    {isBot && <Card title={activeHeader ? `BOT (Bill of Tooling) lines · ${activeHeader.article}` : "BOT lines"}>
       {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOT lines.</div>
       : <>
         <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[1100px] text-left text-xs">
@@ -324,7 +341,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
       {headers.length === 0 ? <div className="py-8 text-center text-xs text-[#718096]">No {bomType} records yet. Fill in the main content above and save.</div>
       : <>
         <div className="overflow-x-auto rounded-lg border border-[#e1e8ef]"><table className="w-full min-w-[680px] text-left text-xs">
-          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Article</th><th className="px-4 py-3">Season</th><th className="px-4 py-3">Revision</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Approval</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+          <thead className="bg-[#f8fafc] text-[9px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-4 py-3">Style number</th><th className="px-4 py-3">Season</th><th className="px-4 py-3">Revision</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Approval</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>{headers.map(h => <tr key={h.id} className={`border-t border-[#edf1f5] hover:bg-[#fafcff] ${h.id === activeId ? "bg-[#f4f8fc]" : ""}`}>
             <td className="px-4 py-3 font-semibold text-[#243447]">{h.article}</td>
             <td className="px-4 py-3 text-[#34465a]">{h.season || "—"}</td>
