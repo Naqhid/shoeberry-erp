@@ -15,6 +15,7 @@ export const REVISION_ROUTE = `/${REPORTS_SLUG}/revision-history`;
 export const FIRST_TIME_ROUTE = `/${REPORTS_SLUG}/first-time-approval`;
 export const RELEASE_ROUTE = `/${REPORTS_SLUG}/release-readiness`;
 export const TRACKER_ROUTE = `/${REPORTS_SLUG}/stage-tracker`;
+export const COST_ROUTE = `/${REPORTS_SLUG}/cost-breakdown`;
 
 // Reports & Analytics landing: a grid of report launch cards. The Planning report opens
 // a real Gantt chart fed by the sample-planning data (GET /api/reports/gantt).
@@ -29,7 +30,8 @@ const reports: Report[] = [
   { title: "Customer approval pending", description: "Samples awaiting customer decisions and follow-up owner.", key: "approval-pending" },
   { title: "Revision & change history", description: "Style, specification, BOM and tech pack changes.", key: "revision-history" },
   { title: "First-time sample approval", description: "Pass rates, revisions and quality feedback.", key: "first-time-approval" },
-  { title: "NPD Tracker � stage-wise target vs actual", description: "Stage-wise target and actual start / finish dates for every NPD project.", key: "stage-tracker" },
+  { title: "NPD Tracker � stage-wise target vs actual", description: "Stage-wise target and actual start / finish dates for every NPD project.", key: "stage-tracker" },
+  { title: "Cost breakdown", description: "Cost per pair (INR) by BOM line, with each line's share of the total.", key: "cost-breakdown" },
   { title: "Production release readiness", description: "Mandatory gate completion and blockers.", key: "release-readiness" },
 ];
 
@@ -51,7 +53,7 @@ export default function ReportsAnalyticsPage() {
           <h3 className="text-[15px] font-bold text-[#243447]">{r.title}</h3>
           <p className="mt-2 text-[12px] leading-relaxed text-[#718096]">{r.description}</p>
           <button
-            onClick={() => (r.key === "gantt" ? navigate(GANTT_ROUTE) : r.key === "npd-wip" ? navigate(WIP_ROUTE) : r.key === "critical-path" ? navigate(CRITICAL_ROUTE) : r.key === "cycle-time" ? navigate(CYCLE_ROUTE) : r.key === "material-status" ? navigate(MATERIAL_ROUTE) : r.key === "approval-pending" ? navigate(APPROVAL_ROUTE) : r.key === "revision-history" ? navigate(REVISION_ROUTE) : r.key === "first-time-approval" ? navigate(FIRST_TIME_ROUTE) : r.key === "release-readiness" ? navigate(RELEASE_ROUTE) : r.key === "stage-tracker" ? navigate(TRACKER_ROUTE) : toast(`${r.title}: report ready to open.`, "info"))}
+            onClick={() => (r.key === "gantt" ? navigate(GANTT_ROUTE) : r.key === "npd-wip" ? navigate(WIP_ROUTE) : r.key === "critical-path" ? navigate(CRITICAL_ROUTE) : r.key === "cycle-time" ? navigate(CYCLE_ROUTE) : r.key === "material-status" ? navigate(MATERIAL_ROUTE) : r.key === "approval-pending" ? navigate(APPROVAL_ROUTE) : r.key === "revision-history" ? navigate(REVISION_ROUTE) : r.key === "first-time-approval" ? navigate(FIRST_TIME_ROUTE) : r.key === "release-readiness" ? navigate(RELEASE_ROUTE) : r.key === "stage-tracker" ? navigate(TRACKER_ROUTE) : r.key === "cost-breakdown" ? navigate(COST_ROUTE) : toast(`${r.title}: report ready to open.`, "info"))}
             className="mt-5 rounded-lg bg-[#142b45] px-4 py-2.5 text-[11px] font-bold text-white transition hover:bg-[#203e5d]"
           >
             {r.cta || "Open report"}
@@ -72,6 +74,12 @@ export function GanttReportPage() {
 export function WipReportPage() {
   const navigate = useNavigate();
   return <WipReport onBack={() => navigate(`/${REPORTS_SLUG}`)} />;
+}
+
+// Standalone page rendered at COST_ROUTE; ?bomId= preselects a BOM record.
+export function CostBreakdownReportPage() {
+  const navigate = useNavigate();
+  return <CostBreakdownReport onBack={() => navigate(`/${REPORTS_SLUG}`)} />;
 }
 
 // Standalone page rendered at TRACKER_ROUTE; navigates back to the report grid.
@@ -915,6 +923,223 @@ function GanttReport({ onBack }: { onBack: () => void }) {
           </p>
         </>}
       </div>
+    </div>
+  );
+}
+
+
+type CbdMaterial = { component: string; material: string; uom: string; usageQty: number; costPerPair: number; rate: number };
+type CbdTool = { tool: string; description: string; costPerPair: number };
+type CbdOther = { name: string; description: string; costInr: number };
+type CbdRecord = {
+  id: number; article: string; season: string; revision: string; approvalStatus: string; styleName: string; customer: string; sampleType: string;
+  imageUrl: string | null; date: string | null; materials: CbdMaterial[]; tools: CbdTool[]; materialCost: number;
+  currency: string; exchangeRate: number; targetCost: number; otherCosts: CbdOther[]; remarks: string; preparedBy: string; checkedBy: string; approvedBy: string;
+};
+type CbdForm = { currency: string; exchangeRate: string; targetCost: string; otherCosts: CbdOther[]; remarks: string; preparedBy: string; checkedBy: string; approvedBy: string };
+
+const NAVY = "bg-[#0b2a55] text-white";
+const SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
+const num = (n: number, d = 2) => n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
+const cbdCell = "border border-[#9db4cf] px-2.5 py-1.5";
+const cbdInput = "w-full border border-[#9db4cf] bg-white px-2 py-1 text-[12px] text-[#243447] outline-none focus:border-[#0b2a55] print:border-0";
+const cbdFormOf = (r: CbdRecord): CbdForm => ({
+  currency: r.currency, exchangeRate: String(r.exchangeRate), targetCost: r.targetCost ? String(r.targetCost) : "", otherCosts: r.otherCosts.map(o => ({ ...o })),
+  remarks: r.remarks, preparedBy: r.preparedBy, checkedBy: r.checkedBy, approvedBy: r.approvedBy,
+});
+const approvalTone = (s: string) => s === "Approved" ? "bg-[#c9f0d2] text-[#14683a]" : s === "Changes Required" ? "bg-[#fbd5d5] text-[#a12626]" : s === "Draft" ? "bg-[#e5e9ef] text-[#52657a]" : "bg-[#c9f0d2] text-[#14683a]";
+const approvalLabel = (s: string) => s === "Submitted" || s === "Pending Approval" ? "Under Review" : s;
+
+function CostBreakdownReport({ onBack }: { onBack: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<CbdRecord[]>([]);
+  const [selected, setSelected] = useState(() => new URLSearchParams(window.location.search).get("bomId") || "");
+  const [form, setForm] = useState<CbdForm | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = () => {
+    setLoading(true);
+    fetch("/api/reports/cost-breakdown")
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`Could not load the report (${r.status})`))))
+      .then(d => {
+        const list: CbdRecord[] = Array.isArray(d?.data) ? d.data : [];
+        setRows(list);
+        setSelected(s => (list.some(r => String(r.id) === s) ? s : list[0] ? String(list[0].id) : ""));
+      })
+      .catch((e: Error) => { setRows([]); toast(e.message, "error"); })
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, [toast]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rec = rows.find(r => String(r.id) === selected) || null;
+  useEffect(() => { setForm(rec ? cbdFormOf(rec) : null); }, [rec]);
+
+  const set = <K extends keyof CbdForm>(k: K, v: CbdForm[K]) => setForm(f => (f ? { ...f, [k]: v } : f));
+  const setOther = (i: number, k: keyof CbdOther, v: string) =>
+    setForm(f => f && { ...f, otherCosts: f.otherCosts.map((o, j) => (j === i ? { ...o, [k]: k === "costInr" ? Number(v) || 0 : v } : o)) });
+
+  async function save() {
+    if (!rec || !form) return;
+    setSaving(true);
+    try {
+      const r = await fetch(`/api/reports/cost-breakdown/${rec.id}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, exchangeRate: Number(form.exchangeRate), targetCost: Number(form.targetCost || 0) }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
+      toast("Cost breakdown saved."); load();
+    } catch (e) { toast(e instanceof Error ? e.message : "Could not save.", "error"); }
+    finally { setSaving(false); }
+  }
+
+  const rate = Number(form?.exchangeRate) > 0 ? Number(form?.exchangeRate) : 1;
+  const sym = SYMBOL[form?.currency || "USD"] || "$";
+  const cur = form?.currency || "USD";
+  const toolInr = rec ? rec.tools.reduce((s, t) => s + t.costPerPair, 0) : 0;
+  const otherInr = form ? form.otherCosts.reduce((s, o) => s + (o.costInr || 0), 0) : 0;
+  const matInr = rec?.materialCost || 0;
+  const totalInr = matInr + toolInr + otherInr;
+  const target = Number(form?.targetCost || 0);
+  const variance = target > 0 ? totalInr - target : 0;
+  const usd = (n: number) => `${sym} ${num(n / rate)}`;
+  const inr = (n: number) => `₹ ${num(n)}`;
+  const status = rec ? approvalLabel(rec.approvalStatus) : "";
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <label className="flex items-center gap-2 text-[11px] font-semibold text-[#526274]">BOM record
+          <select className="rounded-lg border border-[#ccd6e0] bg-white px-3 py-2 text-[12px] text-[#243447]" value={selected} onChange={e => setSelected(e.target.value)}>
+            {rows.map(r => <option key={r.id} value={r.id}>{r.article}{r.season ? ` · ${r.season}` : ""} · Rev {r.revision}</option>)}
+          </select></label>
+        <div className="flex gap-2">
+          <button onClick={onBack} className="rounded-lg border border-[#dce4ec] bg-white px-3.5 py-2 text-[11px] font-bold text-[#34465a] hover:bg-[#f8fafc]">← All reports</button>
+          <button onClick={() => void save()} disabled={!rec || saving} className="rounded-lg bg-[#142b45] px-3.5 py-2 text-[11px] font-bold text-white hover:bg-[#203e5d] disabled:opacity-40">{saving ? "Saving…" : "Save"}</button>
+          <button onClick={() => window.print()} className="rounded-lg border border-[#dce4ec] bg-white px-3.5 py-2 text-[11px] font-bold text-[#34465a] hover:bg-[#f8fafc]">Print / Save PDF</button>
+        </div>
+      </div>
+
+      {loading ? <div className="rounded-xl border border-[#dce4ec] bg-white py-12 text-center text-xs text-[#718096]">Loading report…</div>
+      : !rec || !form ? <div className="rounded-xl border border-[#dce4ec] bg-white py-12 text-center text-xs text-[#718096]">No BOM records yet. Add one in BOM to populate this report.</div>
+      : <div className="space-y-3 border border-[#9db4cf] bg-white p-3 text-[12px] text-[#142b45]">
+        {/* Title */}
+        <div className="grid grid-cols-[230px_1fr] items-stretch gap-3">
+          <div className="flex items-center gap-2 px-2"><div className="grid h-10 w-10 place-items-center rounded bg-[#0b2a55] text-[16px] font-bold text-white">S</div>
+            <div><div className="text-[15px] font-bold text-[#0b2a55]">Shoeberry Footwear</div><div className="text-[10px] text-[#52657a]">Step Ahead Together</div></div></div>
+          <div className={`${NAVY} grid place-items-center py-3 text-[22px] font-bold`}>Footwear Sample Cost Breakdown Document (CBD)</div>
+        </div>
+
+        {/* Image / style info / cost summary */}
+        <div className="grid gap-3 lg:grid-cols-[250px_1fr_1.1fr]">
+          <div className="grid min-h-[200px] place-items-center border border-[#9db4cf] bg-[#f4f8fc] p-2">
+            {rec.imageUrl ? <img src={rec.imageUrl} alt={rec.styleName || rec.article} className="max-h-[220px] max-w-full object-contain" /> : <span className="text-[11px] text-[#8795a5]">No style image</span>}
+          </div>
+
+          <table className="w-full border-collapse self-start">
+            <thead><tr><th colSpan={2} className={`${NAVY} px-3 py-1.5 text-left text-[13px]`}>Style Simple Information</th></tr></thead>
+            <tbody>
+              {([["Customer", rec.customer], ["Style", rec.article], ["Article", rec.styleName], ["Sample Type", rec.sampleType], ["Season", rec.season]] as const).map(([k, v]) =>
+                <tr key={k}><td className={`${cbdCell} w-[38%] bg-[#d6e6f8] font-bold`}>{k}</td><td className={cbdCell}>{v || "—"}</td></tr>)}
+              <tr><td className={`${cbdCell} bg-[#d6e6f8] font-bold`}>Currency</td><td className={cbdCell}>
+                <select className={cbdInput} value={form.currency} onChange={e => set("currency", e.target.value)}><option>USD</option><option>EUR</option><option>GBP</option></select></td></tr>
+              <tr><td className={`${cbdCell} bg-[#d6e6f8] font-bold`}>Exchange Rate</td><td className={cbdCell}>
+                <div className="flex items-center gap-2"><input type="number" min="0" step="0.01" className={`${cbdInput} w-24`} value={form.exchangeRate} onChange={e => set("exchangeRate", e.target.value)} /><span className="text-[11px]">INR per {cur}</span></div></td></tr>
+              <tr><td className={`${cbdCell} bg-[#d6e6f8] font-bold`}>Date</td><td className={cbdCell}>{rec.date ? new Date(`${rec.date}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/\//g, "-") : "—"}</td></tr>
+            </tbody>
+          </table>
+
+          <table className="w-full border-collapse self-start">
+            <thead>
+              <tr><th colSpan={3} className={`${NAVY} px-3 py-1.5 text-center text-[13px]`}>Cost Summary (Per Pair)</th></tr>
+              <tr className="bg-[#d6e6f8] font-bold"><th className={`${cbdCell} text-center`}>Description</th><th className={`${cbdCell} text-center`}>INR (₹)</th><th className={`${cbdCell} text-center`}>{cur} ({sym})</th></tr>
+            </thead>
+            <tbody>
+              {([["Material Cost (per Pair)", matInr], ["Tool Cost (per Pair)", toolInr], ["Other Cost (per Pair)", otherInr]] as const).map(([k, v]) =>
+                <tr key={k}><td className={`${cbdCell} font-bold`}>{k}</td><td className={`${cbdCell} text-right`}>{inr(v)}</td><td className={`${cbdCell} text-right`}>{usd(v)}</td></tr>)}
+              <tr className="bg-[#d6e6f8] font-bold"><td className={cbdCell}>Total Cost (per Pair)</td><td className={`${cbdCell} text-right`}>{inr(totalInr)}</td><td className={`${cbdCell} text-right`}>{usd(totalInr)}</td></tr>
+              <tr><td className={`${cbdCell} font-bold`}>Target Cost (per Pair)</td>
+                <td className={`${cbdCell} text-right`}><input type="number" min="0" step="0.01" className={`${cbdInput} text-right`} value={form.targetCost} onChange={e => set("targetCost", e.target.value)} placeholder="0.00" /></td>
+                <td className={`${cbdCell} text-right`}>{usd(target)}</td></tr>
+              <tr className="font-bold text-[#c62828]"><td className={`${cbdCell} text-[#142b45]`}>Variance</td><td className={`${cbdCell} text-right`}>{target > 0 ? inr(variance) : "—"}</td><td className={`${cbdCell} text-right`}>{target > 0 ? usd(variance) : "—"}</td></tr>
+              <tr><td className={`${cbdCell} font-bold`}>Variance %</td><td colSpan={2} className={`${cbdCell} text-center font-bold ${variance > 0 ? "text-[#c62828]" : "text-[#14683a]"}`}>{target > 0 ? `${num((variance / target) * 100)}%` : "—"}</td></tr>
+              <tr><td className={`${cbdCell} font-bold`}>Approval Status</td><td colSpan={2} className={`${cbdCell} text-center font-bold ${approvalTone(rec.approvalStatus)}`}>{status}</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Material cost breakdown */}
+        <table className="w-full border-collapse">
+          <thead>
+            <tr><th colSpan={6} className={`${NAVY} px-3 py-1.5 text-left text-[13px]`}>Material Cost Breakdown (Sample Development)</th></tr>
+            <tr className="bg-[#d6e6f8] font-bold"><th className={`${cbdCell} w-12 text-left`}>Sl.No</th><th className={`${cbdCell} text-left`}>Component</th><th className={`${cbdCell} text-left`}>Material Description</th><th className={`${cbdCell} text-right`}>Rate (INR)</th><th className={`${cbdCell} text-right`}>Cost (INR)</th><th className={`${cbdCell} text-right`}>Cost ({cur})</th></tr>
+          </thead>
+          <tbody>
+            {rec.materials.length === 0 ? <tr><td colSpan={6} className={`${cbdCell} py-4 text-center text-[#718096]`}>No BOM lines.</td></tr>
+            : rec.materials.map((m, i) => <tr key={i}>
+              <td className={cbdCell}>{i + 1}</td><td className={cbdCell}>{m.component}</td><td className={cbdCell}>{m.material}</td>
+              <td className={`${cbdCell} text-right`}>{inr(m.rate)}{m.uom ? ` /${m.uom}` : ""}</td>
+              <td className={`${cbdCell} text-right`}>{inr(m.costPerPair)}</td><td className={`${cbdCell} text-right`}>{usd(m.costPerPair)}</td></tr>)}
+            <tr className="bg-[#d6e6f8] font-bold"><td colSpan={4} className={`${cbdCell} text-right`}>Total Material Cost (per Pair)</td><td className={`${cbdCell} text-right`}>{inr(matInr)}</td><td className={`${cbdCell} text-right`}>{usd(matInr)}</td></tr>
+          </tbody>
+        </table>
+
+        {/* Tool / Other / Remarks */}
+        <div className="grid gap-3 lg:grid-cols-[1fr_1fr_220px]">
+          <table className="w-full self-start border-collapse">
+            <thead>
+              <tr><th colSpan={5} className={`${NAVY} px-3 py-1.5 text-left text-[13px]`}>Tool Cost Breakdown (Sample Development)</th></tr>
+              <tr className="bg-[#d6e6f8] font-bold"><th className={`${cbdCell} w-10 text-left`}>Sl.No</th><th className={`${cbdCell} text-left`}>Tool / Development</th><th className={`${cbdCell} text-left`}>Description</th><th className={`${cbdCell} text-right`}>Cost (INR)</th><th className={`${cbdCell} text-right`}>Cost ({cur})</th></tr>
+            </thead>
+            <tbody>
+              {rec.tools.length === 0 ? <tr><td colSpan={5} className={`${cbdCell} py-3 text-center text-[#718096]`}>No BOT record for this style.</td></tr>
+              : rec.tools.map((t, i) => <tr key={i}><td className={cbdCell}>{i + 1}</td><td className={cbdCell}>{t.tool}</td><td className={cbdCell}>{t.description || "—"}</td><td className={`${cbdCell} text-right`}>{inr(t.costPerPair)}</td><td className={`${cbdCell} text-right`}>{usd(t.costPerPair)}</td></tr>)}
+              <tr className="bg-[#d6e6f8] font-bold"><td colSpan={3} className={`${cbdCell} text-right`}>Total Tool Cost (per Pair)</td><td className={`${cbdCell} text-right`}>{inr(toolInr)}</td><td className={`${cbdCell} text-right`}>{usd(toolInr)}</td></tr>
+            </tbody>
+          </table>
+
+          <table className="w-full self-start border-collapse">
+            <thead>
+              <tr><th colSpan={5} className={`${NAVY} px-3 py-1.5 text-left text-[13px]`}>Other Cost Breakdown (Sample Development)</th></tr>
+              <tr className="bg-[#d6e6f8] font-bold"><th className={`${cbdCell} w-10 text-left`}>Sl.No</th><th className={`${cbdCell} text-left`}>Other Cost</th><th className={`${cbdCell} text-left`}>Description</th><th className={`${cbdCell} text-right`}>Cost (INR)</th><th className={`${cbdCell} text-right`}>Cost ({cur})</th></tr>
+            </thead>
+            <tbody>
+              {form.otherCosts.map((o, i) => <tr key={i}>
+                <td className={cbdCell}>{i + 1}</td>
+                <td className={cbdCell}><input className={cbdInput} value={o.name} onChange={e => setOther(i, "name", e.target.value)} placeholder="Other cost" /></td>
+                <td className={cbdCell}><input className={cbdInput} value={o.description} onChange={e => setOther(i, "description", e.target.value)} placeholder="Description" /></td>
+                <td className={cbdCell}><input type="number" min="0" step="0.01" className={`${cbdInput} text-right`} value={o.costInr || ""} onChange={e => setOther(i, "costInr", e.target.value)} placeholder="0.00" /></td>
+                <td className={`${cbdCell} text-right`}>{usd(o.costInr || 0)}<button onClick={() => set("otherCosts", form.otherCosts.filter((_, j) => j !== i))} title="Remove" className="ml-1 text-[#a12626] print:hidden">×</button></td></tr>)}
+              {form.otherCosts.length === 0 && <tr><td colSpan={5} className={`${cbdCell} py-3 text-center text-[#718096]`}>No other costs.</td></tr>}
+              <tr className="bg-[#d6e6f8] font-bold"><td colSpan={3} className={`${cbdCell} text-right`}>Total Other Cost (per Pair)
+                <button onClick={() => set("otherCosts", [...form.otherCosts, { name: "", description: "", costInr: 0 }])} className="ml-3 rounded border border-[#0b2a55] px-2 py-0.5 text-[10px] text-[#0b2a55] print:hidden">+ Add</button></td>
+                <td className={`${cbdCell} text-right`}>{inr(otherInr)}</td><td className={`${cbdCell} text-right`}>{usd(otherInr)}</td></tr>
+            </tbody>
+          </table>
+
+          <div className="self-start border border-[#9db4cf]">
+            <div className={`${NAVY} px-3 py-1.5 text-[13px] font-bold`}>Remarks</div>
+            <textarea className="h-[150px] w-full resize-none bg-white p-2 text-[11px] outline-none print:border-0" value={form.remarks} onChange={e => set("remarks", e.target.value)} placeholder={`• Cost based on current material rates and approved toolings.\n• Exchange rate: 1 ${cur} = ₹ ${num(rate)}.`} />
+          </div>
+        </div>
+
+        {/* Grand total */}
+        <div className="grid grid-cols-[1fr_190px_190px]">
+          <div className={`${NAVY} px-4 py-2.5 text-center text-[16px] font-bold`}>Grand Total (Material + Tool + Other)</div>
+          <div className="grid place-items-center border border-[#9db4cf] bg-[#d6e6f8] py-2.5 text-[18px] font-bold">{inr(totalInr)}</div>
+          <div className="grid place-items-center border border-[#9db4cf] bg-[#d6e6f8] py-2.5 text-[18px] font-bold">{usd(totalInr)}</div>
+        </div>
+
+        {/* Sign-off */}
+        <div className="grid grid-cols-3">
+          {([["Prepared By", "preparedBy"], ["Checked By", "checkedBy"], ["Approved By", "approvedBy"]] as const).map(([label, key]) =>
+            <div key={key} className="border border-[#9db4cf]">
+              <div className={`${NAVY} px-3 py-1.5 text-center text-[13px] font-bold`}>{label}</div>
+              <input className="h-9 w-full bg-white px-3 text-[12px] outline-none print:border-0" value={form[key]} onChange={e => set(key, e.target.value)} placeholder="Name" />
+              <div className="border-t border-[#9db4cf] px-3 py-1.5 text-[11px] font-semibold">Date:</div>
+            </div>)}
+        </div>
+      </div>}
     </div>
   );
 }

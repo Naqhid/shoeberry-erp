@@ -6,10 +6,11 @@ import { useToast } from "../components/ToastProvider";
 import SearchSelect from "../components/SearchSelect";
 import { defaultApprovalChain } from "../approvalChain";
 import type { ApprovalStep } from "../approvalChain";
+import { pageToSlug } from "../nav";
 
 type BomType = "BOM" | "BOT";
-type Line = { id: number; headerId: number | null; component: string; material: string; usageQty: number; uom: string };
-type Draft = { id: number | null; component: string; material: string; usageQty: string; uom: string };
+type Line = { id: number; headerId: number | null; component: string; material: string; usageQty: number; uom: string; costPerPair: number };
+type Draft = { id: number | null; component: string; material: string; usageQty: string; uom: string; costPerPair: string };
 type Header = { id: number; bomType: BomType; article: string; season: string; revision: string; status: string; approvalStatus: string; approvals: ApprovalStep[] };
 type HeaderDraft = { id: number | null; article: string; season: string; revision: string; status: string };
 
@@ -156,8 +157,8 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   function newRecord() { resetHeader(); setActiveId(null); window.scrollTo({ top: 0, behavior: "smooth" }); }
 
   // ---- Line handlers ----
-  function startAdd() { setDraft({ id: null, component: "", material: "", usageQty: "", uom: "" }); }
-  function startEdit(l: Line) { setDraft({ id: l.id, component: l.component, material: l.material, usageQty: String(l.usageQty), uom: l.uom }); }
+  function startAdd() { setDraft({ id: null, component: "", material: "", usageQty: "", uom: "", costPerPair: "" }); }
+  function startEdit(l: Line) { setDraft({ id: l.id, component: l.component, material: l.material, usageQty: String(l.usageQty), uom: l.uom, costPerPair: l.costPerPair ? String(l.costPerPair) : "" }); }
   const setDraftField = (key: keyof Draft, value: string) => setDraft(d => (d ? { ...d, [key]: value, ...(key === "material" && materialUom[value] ? { uom: materialUom[value] } : {}) } : d));
 
   async function saveLine() {
@@ -165,11 +166,12 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
     if (!draft.component.trim() || !draft.material.trim()) { toast("Component and material are required.", "error"); return; }
     if (!(Number(draft.usageQty) > 0)) { toast("Usage per pair must be greater than zero.", "error"); return; }
     if (uoms.length && !draft.uom) { toast("Select a unit of measure.", "error"); return; }
+    if (draft.costPerPair !== "" && !(Number(draft.costPerPair) >= 0)) { toast("Cost per pair must be zero or more.", "error"); return; }
     setSaving(true);
     try {
       const r = await fetch(draft.id ? `${API}/lines/${draft.id}` : `${API}/lines`, {
         method: draft.id ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ headerId: activeId, component: draft.component, material: draft.material, usageQty: Number(draft.usageQty), uom: draft.uom }),
+        body: JSON.stringify({ headerId: activeId, component: draft.component, material: draft.material, usageQty: Number(draft.usageQty), uom: draft.uom, costPerPair: Number(draft.costPerPair || 0) }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Save failed (${r.status})`);
       toast(draft.id ? "Line updated." : "Line added.");
@@ -226,14 +228,14 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
     } catch (e) { toast(e instanceof Error ? e.message : "Could not remove BOT line.", "error"); }
   }
 
-  const fmtUsage = (l: Line) => `${l.usageQty} ${l.uom}`.trim();
+  const viewCbd = (id: number) => navigate(`/${pageToSlug["Reports & Analytics"]}/cost-breakdown?bomId=${id}`);
 
   const renderDraftRow = (key: string) => draft && <tr key={key} className="border-t border-[#edf1f5] bg-[#f8fbfe] align-top">
     <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.component} onChange={v => setDraftField("component", v)} options={materials} placeholder="Select component" ariaLabel="Component" /></td>
     <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.material} onChange={v => setDraftField("material", v)} options={materials} placeholder="Select material" ariaLabel="Material" /></td>
-    <td className="px-3 py-2"><div className="flex gap-2">
-      <input className={`${cell} w-24`} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" />
-      <div className="min-w-[120px] flex-1"><SearchSelect className={cell} master="Unit of Measure" value={draft.uom} onChange={v => setDraftField("uom", v)} options={uoms} placeholder="UOM" ariaLabel="Unit of measure" /></div></div></td>
+    <td className="min-w-[120px] px-3 py-2"><SearchSelect className={cell} master="Unit of Measure" value={draft.uom} onChange={v => setDraftField("uom", v)} options={uoms} placeholder="UOM" ariaLabel="Unit of measure" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-20`} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" /></td>
+    <td className="px-3 py-2"><input className={`${cell} w-28`} type="number" min="0" step="0.01" value={draft.costPerPair} onChange={e => setDraftField("costPerPair", e.target.value)} placeholder="0.00" aria-label="Cost per pair in INR" /></td>
     <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
       <button onClick={() => void saveLine()} disabled={saving} title="Save line" className="rounded-md border border-[#d7e1ec] p-1.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"><Check size={14} /></button>
       <button onClick={() => setDraft(null)} title="Cancel" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-slate-50"><X size={14} /></button></div></td>
@@ -280,16 +282,18 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
     {!isBot && <Card title={activeHeader ? `BOM lines · ${activeHeader.article}` : "BOM lines"}>
       {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOM lines.</div>
       : <>
-        <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-3 py-3">Component</th><th className="px-3 py-3">Material</th><th className="px-3 py-3">Usage / pair</th><th className="px-3 py-3 text-right"></th></tr></thead>
+        <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[760px] text-left text-xs">
+          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-3 py-3">Component</th><th className="px-3 py-3">Material</th><th className="px-3 py-3">UOM</th><th className="px-3 py-3">Usage / pair</th><th className="px-3 py-3">Cost / pair (INR)</th><th className="px-3 py-3 text-right"></th></tr></thead>
           <tbody>
-            {loading ? <tr><td colSpan={4} className="p-6 text-center text-[#718096]">Loading BOM…</td></tr>
-            : lines.length === 0 && !draft ? <tr><td colSpan={4} className="p-6 text-center text-[#718096]">No BOM lines yet. Use “Add BOM line” to start.</td></tr>
+            {loading ? <tr><td colSpan={6} className="p-6 text-center text-[#718096]">Loading BOM…</td></tr>
+            : lines.length === 0 && !draft ? <tr><td colSpan={6} className="p-6 text-center text-[#718096]">No BOM lines yet. Use “Add BOM line” to start.</td></tr>
             : lines.map(l => draft?.id === l.id ? renderDraftRow(`edit-${l.id}`)
               : <tr key={l.id} className="border-t border-[#edf1f5] hover:bg-[#fafcff]">
                   <td className="px-3 py-3 text-[#34465a]">{l.component}</td>
                   <td className="px-3 py-3 text-[#34465a]">{l.material}</td>
-                  <td className="px-3 py-3 text-[#34465a]">{fmtUsage(l)}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.uom || "—"}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{l.usageQty}</td>
+                  <td className="px-3 py-3 text-[#34465a]">{money(l.costPerPair)}</td>
                   <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
                     <button onClick={() => startEdit(l)} disabled={Boolean(draft)} title="Edit line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#527da4] hover:bg-blue-50 disabled:opacity-40"><Pencil size={13} /></button>
                     <button onClick={() => void removeLine(l)} disabled={Boolean(draft)} title="Remove line" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"><Trash2 size={13} /></button></div></td>
@@ -297,7 +301,8 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
             {draft && draft.id === null && renderDraftRow("new")}
           </tbody>
         </table></div>
-        <div className="mt-4"><Button onClick={startAdd} disabled={Boolean(draft)}><Plus size={13} className="mr-1 inline" /> Add BOM line</Button></div>
+        <div className="mt-4 flex flex-wrap gap-2"><Button onClick={startAdd} disabled={Boolean(draft)}><Plus size={13} className="mr-1 inline" /> Add BOM line</Button>
+          <Button onClick={() => viewCbd(activeId)}>View CBD</Button></div>
       </>}
     </Card>}
 
@@ -352,6 +357,7 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
               {h.approvals?.length ? <span className="ml-1.5 text-[10px] text-[#8795a5]">{h.approvals.filter(a => a.status === "Approved").length}/{h.approvals.length}</span> : null}
             </td>
             <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
+              {!isBot && <button onClick={() => viewCbd(h.id)} title="View cost breakdown" className="rounded-md border border-[#d7e1ec] px-2 py-1.5 text-[10px] font-semibold text-[#527da4] hover:bg-blue-50">View CBD</button>}
               {["Draft", "Changes Required"].includes(h.approvalStatus) && <button onClick={() => void submitHeader(h)} title="Submit for approval" className="rounded-md border border-[#d7e1ec] px-2 py-1.5 text-[10px] font-semibold text-[#527da4] hover:bg-blue-50">Submit</button>}
               <button onClick={() => editHeader(h)} title="Open / edit" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#527da4] hover:bg-blue-50"><Pencil size={13} /></button>
               <button onClick={() => void removeHeader(h)} title="Delete" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600"><Trash2 size={13} /></button></div></td>

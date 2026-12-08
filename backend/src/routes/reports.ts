@@ -682,4 +682,108 @@ router.get("/critical-path", async (_req, res) => {
   }
 });
 
+// Cost breakdown document (CBD): one entry per BOM record.
+//  - Material rows come from the BOM lines (cost per pair, INR). Rate = cost per pair / usage.
+//  - Tool rows come from the latest BOT record with the same article. Tool cost per pair =
+//    line total / expected tool life (pairs), or the full line total when no tool life is set.
+//  - Customer, sample type, season and image come from the style, its sample plan and the BOM record.
+//  - Currency, exchange rate, target cost, other costs, remarks and sign-off names are saved in bom_cbd.
+const parseJsonSafe = (v, fb) => { if (v == null) return fb; if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return fb; } };
+const round2 = (n) => Math.round(n * 100) / 100;
+
+router.get("/cost-breakdown", async (_req, res) => {
+  try {
+    const [headers] = await pool.query(
+      "SELECT id, article, season, revision, status, approval_status, updated_at FROM bom_headers WHERE bom_type = 'BOM' ORDER BY updated_at DESC, id DESC LIMIT 500"
+    );
+    const ids = headers.map(h => h.id);
+    let lines = [], cbds = [];
+    if (ids.length) {
+      [lines] = await pool.query(
+        "SELECT header_id, component, material, uom, usage_qty, cost_per_pair FROM bom_lines WHERE header_id IN (?) ORDER BY sort_order, id", [ids]);
+      [cbds] = await pool.query("SELECT * FROM bom_cbd WHERE header_id IN (?)", [ids]);
+    }
+    const linesBy = new Map();
+    for (const l of lines) {
+      const k = Number(l.header_id);
+      if (!linesBy.has(k)) linesBy.set(k, []);
+      const usage = Number(l.usage_qty), cost = Number(l.cost_per_pair || 0);
+      linesBy.get(k).push({ component: l.component, material: l.material, uom: l.uom || "", usageQty: usage, costPerPair: cost, rate: usage > 0 ? round2(cost / usage) : 0 });
+    }
+    const cbdBy = new Map(cbds.map(c => [Number(c.header_id), c]));
+
+    const data = [];
+    for (const h of headers) {
+      const [styles] = await pool.query(
+        `SELECT s.id, s.style_number, s.style_name, s.brand,
+                (SELECT c.id FROM style_colourways c WHERE c.style_id = s.id AND c.image_data IS NOT NULL ORDER BY c.id LIMIT 1) AS image_cw
+         FROM styles s WHERE LOWER(TRIM(s.style_number)) = LOWER(TRIM(?)) LIMIT 1`, [h.article]);
+      const s = styles[0];
+      let customer = s?.brand || "", sampleType = "";
+      if (s) {
+        const [plans] = await pool.query(
+          `SELECT p.sample_stage, n.customer FROM sample_plans p LEFT JOIN npd_requests n ON n.id = p.npd_request_id
+           WHERE p.style_id = ? ORDER BY p.updated_at DESC, p.id DESC LIMIT 1`, [s.id]);
+        if (plans[0]) { sampleType = plans[0].sample_stage || ""; customer = plans[0].customer || customer; }
+      }
+      const [bots] = await pool.query(
+        "SELECT id FROM bom_headers WHERE bom_type = 'BOT' AND LOWER(TRIM(article)) = LOWER(TRIM(?)) ORDER BY updated_at DESC, id DESC LIMIT 1", [h.article]);
+      let tools = [];
+      if (bots[0]) {
+        const [bl] = await pool.query("SELECT tool, supplier_reference, amortization_method, expected_tool_life, total_cost FROM bot_lines WHERE header_id = ? ORDER BY sort_order, id", [bots[0].id]);
+        tools = bl.map(t => {
+          const life = Number(t.expected_tool_life || 0), total = Number(t.total_cost || 0);
+          return { tool: t.tool, description: t.supplier_reference || t.amortization_method || "", costPerPair: round2(life > 0 ? total / life : total) };
+        });
+      }
+      const c = cbdBy.get(Number(h.id));
+      const materialCost = round2((linesBy.get(Number(h.id)) || []).reduce((a, l) => a + l.costPerPair, 0));
+      data.push({
+        id: Number(h.id), article: h.article, season: h.season || "", revision: h.revision || "1",
+        approvalStatus: h.approval_status || "Draft",
+        styleName: s?.style_name || "", customer, sampleType,
+        imageUrl: s?.image_cw ? `/api/styles/${s.id}/colourways/${s.image_cw}/image` : null,
+        date: dateOnly(h.updated_at),
+        materials: linesBy.get(Number(h.id)) || [], tools, materialCost,
+        currency: c?.currency || "USD", exchangeRate: Number(c?.exchange_rate || 85), targetCost: Number(c?.target_cost || 0),
+        otherCosts: parseJsonSafe(c?.other_costs, []), remarks: c?.remarks ?? "",
+        preparedBy: c?.prepared_by || "", checkedBy: c?.checked_by || "", approvedBy: c?.approved_by || "",
+      });
+    }
+    res.json({ data });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not build the cost breakdown report. Run 026 and 027 migrations." });
+  }
+});
+
+// Saves the editable CBD fields for one BOM record.
+router.put("/cost-breakdown/:headerId", async (req, res) => {
+  try {
+    const b = req.body || {};
+    const rate = Number(b.exchangeRate), target = Number(b.targetCost || 0);
+    if (!Number.isFinite(rate) || rate <= 0 || rate >= 1e6) return res.status(400).json({ error: "Exchange rate must be greater than zero." });
+    if (!Number.isFinite(target) || target < 0 || target >= 1e12) return res.status(400).json({ error: "Target cost must be zero or more." });
+    const others = (Array.isArray(b.otherCosts) ? b.otherCosts : []).slice(0, 50).map(o => ({
+      name: String(o.name || "").trim().slice(0, 120), description: String(o.description || "").trim().slice(0, 255),
+      costInr: Math.max(0, Number(o.costInr) || 0),
+    })).filter(o => o.name || o.costInr);
+    const currency = ["USD", "EUR", "GBP"].includes(b.currency) ? b.currency : "USD";
+    const [h] = await pool.query("SELECT id FROM bom_headers WHERE id = ?", [req.params.headerId]);
+    if (!h.length) return res.status(404).json({ error: "BOM record not found." });
+    await pool.execute(
+      `INSERT INTO bom_cbd (header_id, currency, exchange_rate, target_cost, other_costs, remarks, prepared_by, checked_by, approved_by)
+       VALUES (?,?,?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE currency=VALUES(currency), exchange_rate=VALUES(exchange_rate), target_cost=VALUES(target_cost),
+         other_costs=VALUES(other_costs), remarks=VALUES(remarks), prepared_by=VALUES(prepared_by), checked_by=VALUES(checked_by), approved_by=VALUES(approved_by)`,
+      [req.params.headerId, currency, rate, target, JSON.stringify(others), String(b.remarks || "").slice(0, 2000),
+       String(b.preparedBy || "").slice(0, 120), String(b.checkedBy || "").slice(0, 120), String(b.approvedBy || "").slice(0, 120)]
+    );
+    res.json({ ok: true });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Could not save the cost breakdown." });
+  }
+});
+
 export default router;

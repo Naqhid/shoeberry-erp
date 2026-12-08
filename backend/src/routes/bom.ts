@@ -18,17 +18,20 @@ const shapeLine = (row) => ({
   material: row.material,
   usageQty: Number(row.usage_qty),
   uom: row.uom || "",
+  costPerPair: Number(row.cost_per_pair || 0),
   sortOrder: Number(row.sort_order),
 });
 
-// Validates a BOM line payload. Returns { error } or { values: [component, material, usageQty, uom] }.
+// Validates a BOM line payload. Returns { error } or { values: [component, material, usageQty, uom, costPerPair] }.
 function readLine(b) {
   const component = String(b.component || "").trim();
   const material = String(b.material || "").trim();
   const usageQty = Number(b.usageQty);
   if (!component || !material) return { error: "Component and material are required." };
   if (!Number.isFinite(usageQty) || usageQty <= 0 || usageQty >= 10000000) return { error: "Usage per pair must be a number greater than zero." };
-  return { values: [component, material, usageQty, String(b.uom || "").trim()] };
+  const costPerPair = Number(b.costPerPair || 0);
+  if (!Number.isFinite(costPerPair) || costPerPair < 0 || costPerPair >= 1e12) return { error: "Cost per pair must be zero or more." };
+  return { values: [component, material, usageQty, String(b.uom || "").trim(), costPerPair] };
 }
 
 // ---- BOM / BOT header records ("main content": article, season, revision, status) ----
@@ -175,8 +178,8 @@ router.post("/lines", async (req, res) => {
     const parsed = readLine(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const [result] = await pool.execute(
-      `INSERT INTO bom_lines (header_id, component, material, usage_qty, uom, sort_order)
-       SELECT ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1 FROM bom_lines WHERE header_id = ?`,
+      `INSERT INTO bom_lines (header_id, component, material, usage_qty, uom, cost_per_pair, sort_order)
+       SELECT ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1 FROM bom_lines WHERE header_id = ?`,
       [headerId, ...parsed.values, headerId]
     );
     const [rows] = await pool.query("SELECT * FROM bom_lines WHERE id = ?", [result.insertId]);
@@ -192,7 +195,7 @@ router.put("/lines/:id", async (req, res) => {
     const parsed = readLine(req.body || {});
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     await pool.execute(
-      "UPDATE bom_lines SET component=?, material=?, usage_qty=?, uom=? WHERE id=?",
+      "UPDATE bom_lines SET component=?, material=?, usage_qty=?, uom=?, cost_per_pair=? WHERE id=?",
       [...parsed.values, req.params.id]
     );
     const [rows] = await pool.query("SELECT * FROM bom_lines WHERE id = ?", [req.params.id]);

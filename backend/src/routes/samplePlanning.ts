@@ -8,8 +8,9 @@ const dateOnly = value => value ? String(value).slice(0, 10) : null;
 const shapeActivity = row => ({
   id: Number(row.id), title: row.title, department: row.department || "",
   owner: row.owner || "", startDate: dateOnly(row.start_date), dueDate: dateOnly(row.due_date), status: row.status,
-  sortOrder: Number(row.sort_order || 0),
+  sortOrder: Number(row.sort_order || 0), leadDays: Number(row.lead_time_days || 0),
 });
+const leadOf = a => { const n = Math.floor(Number(a.leadDays)); return Number.isFinite(n) && n > 0 && n < 100000 ? n : 0; };
 const shapePlan = row => ({
   id: Number(row.id), npdRequestId: row.request_code, styleId: Number(row.style_id),
   styleNumber: row.style_number, styleName: row.style_name,
@@ -130,8 +131,8 @@ async function persist(req,res,isUpdate){
   for(let i=0;i<b.activities.length;i++){
    const a=b.activities[i];
    await conn.execute(
-    `INSERT INTO sample_plan_activities (sample_plan_id,title,department,owner,start_date,due_date,status,sort_order) VALUES (?,?,?,?,?,?,?,?)`,
-    [id,String(a.title).trim(),a.department||"",a.owner||"",a.startDate||null,a.dueDate||null,statuses.includes(a.status)?a.status:"Not Started",i+1]);
+    `INSERT INTO sample_plan_activities (sample_plan_id,title,department,owner,start_date,due_date,lead_time_days,status,sort_order) VALUES (?,?,?,?,?,?,?,?,?)`,
+    [id,String(a.title).trim(),a.department||"",a.owner||"",a.startDate||null,a.dueDate||null,leadOf(a),statuses.includes(a.status)?a.status:"Not Started",i+1]);
   }
   await conn.commit();
   res.status(isUpdate?200:201).json({id,message:"Sample plan saved."});
@@ -155,9 +156,9 @@ router.post("/:id/activities",async(req,res)=>{
  if(!String(a.title||"").trim())return res.status(400).json({error:"Activity title is required."});
  try{
   const [result]=await pool.execute(
-   `INSERT INTO sample_plan_activities (sample_plan_id,title,department,owner,start_date,due_date,status,sort_order)
-    SELECT ?,?,?,?,?, ?,?, COALESCE(MAX(sort_order),0)+1 FROM sample_plan_activities WHERE sample_plan_id=?`,
-   [req.params.id,String(a.title).trim(),a.department||"",a.owner||"",a.startDate||null,a.dueDate||null,statuses.includes(a.status)?a.status:"Not Started",req.params.id]);
+   `INSERT INTO sample_plan_activities (sample_plan_id,title,department,owner,start_date,due_date,lead_time_days,status,sort_order)
+    SELECT ?,?,?,?,?,?,?,?, COALESCE(MAX(sort_order),0)+1 FROM sample_plan_activities WHERE sample_plan_id=?`,
+   [req.params.id,String(a.title).trim(),a.department||"",a.owner||"",a.startDate||null,a.dueDate||null,leadOf(a),statuses.includes(a.status)?a.status:"Not Started",req.params.id]);
   res.status(201).json({id:result.insertId});
  }catch(error){console.error(error);res.status(500).json({error:"Could not add activity."});}
 });

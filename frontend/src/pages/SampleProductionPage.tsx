@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ClipboardCheck, ImagePlus, MessageSquare, Save, Trash2 } from "lucide-react";
+import { ClipboardCheck, ImagePlus, MessageSquare, Save, Tag, Trash2 } from "lucide-react";
+import SampleTag from "../components/SampleTag";
 import { Button, Card } from "../components/PageUI";
 import { Pager } from "../components/Pager";
 import { useToast } from "../components/ToastProvider";
@@ -44,6 +45,7 @@ export default function SampleProductionPage() {
   const photoRef = useRef<HTMLInputElement>(null);
 
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [tagEntry, setTagEntry] = useState<Entry | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -235,11 +237,13 @@ export default function SampleProductionPage() {
             </td>
             <td className="px-4 py-3"><select value={en.status} onChange={e => void changeStatus(en, e.target.value)} className={`cursor-pointer rounded-full border-0 px-2.5 py-1 text-[10px] font-bold outline-none ${tone(en.status) === "green" ? "bg-emerald-50 text-emerald-700" : tone(en.status) === "red" ? "bg-rose-50 text-rose-700" : tone(en.status) === "amber" ? "bg-amber-50 text-amber-700" : tone(en.status) === "blue" ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"}`}>{STATUSES.map(s => <option key={s} value={s}>{s}</option>)}</select></td>
             <td className="px-4 py-2 text-right"><div className="inline-flex gap-1">
+              {en.status === "Completed" && <button onClick={() => setTagEntry(en)} title="View sample tag" className="inline-flex items-center gap-1 rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50"><Tag size={12} /> View tag</button>}
               <button onClick={() => openEntry(en)} className="rounded-md border border-[#d7e1ec] px-2.5 py-1.5 text-[11px] font-semibold text-[#527da4] hover:bg-blue-50">Open</button>
               <button onClick={() => void removeEntry(en)} title="Delete" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-rose-50 hover:text-rose-600"><Trash2 size={13} /></button></div></td>
           </tr>)}</tbody>
         </table></div>}
       <Pager page={page} pageSize={pageSize} total={total} count={entries.length} totalPages={totalPages} onPage={setPage} onPageSize={n => { setPageSize(n); setPage(1); }} />
     </Card>
+    {tagEntry && <SampleTag entry={tagEntry} onClose={() => setTagEntry(null)} />}
   </div>;
 }

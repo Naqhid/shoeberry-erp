@@ -127,7 +127,7 @@ export default function SamplePlanningPage() {
     setForm(old => ({ ...old, activities: old.activities.map((a, i) => (i === index ? { ...a, [key]: value } : a)) }));
   }
   function addActivity() {
-    setForm(old => ({ ...old, activities: [...old.activities, { title: "", department: "", owner: "", dueDate: "", status: "Not Started", sortOrder: old.activities.length + 1 }] }));
+    setForm(old => ({ ...old, activities: [...old.activities, { title: "", department: "", owner: "", dueDate: "", status: "Not Started", sortOrder: old.activities.length + 1, leadDays: 0 }] }));
   }
   function removeActivity(index: number) {
     setForm(old => ({ ...old, activities: old.activities.filter((_, i) => i !== index).map((a, i) => ({ ...a, sortOrder: i + 1 })) }));
@@ -207,6 +207,8 @@ export default function SamplePlanningPage() {
             </div>
             <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#718096]">Due
               <input type="date" className={`${inline} text-[11px]`} value={a.dueDate} onChange={e => updateActivity(i, "dueDate", e.target.value)} aria-label="Due date" />
+              <span className="ml-3">Lead time (days)</span>
+              <input type="number" min="0" step="1" className={`${inline} w-16 text-[11px]`} value={a.leadDays ?? 0} onChange={e => updateActivity(i, "leadDays", Math.max(0, Math.floor(Number(e.target.value)) || 0))} aria-label="Lead time in days" />
             </div>
           </div>
           <label className="shrink-0"><span className="mb-1 block text-[11px] font-semibold text-[#526274]">Status</span>
