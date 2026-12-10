@@ -233,9 +233,9 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
   const renderDraftRow = (key: string) => draft && <tr key={key} className="border-t border-[#edf1f5] bg-[#f8fbfe] align-top">
     <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.component} onChange={v => setDraftField("component", v)} options={materials} placeholder="Select component" ariaLabel="Component" /></td>
     <td className="px-3 py-2"><SearchSelect className={cell} master="Material / Components" value={draft.material} onChange={v => setDraftField("material", v)} options={materials} placeholder="Select material" ariaLabel="Material" /></td>
-    <td className="min-w-[120px] px-3 py-2"><SearchSelect className={cell} master="Unit of Measure" value={draft.uom} onChange={v => setDraftField("uom", v)} options={uoms} placeholder="UOM" ariaLabel="Unit of measure" /></td>
-    <td className="px-3 py-2"><input className={`${cell} w-20`} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" /></td>
-    <td className="px-3 py-2"><input className={`${cell} w-28`} type="number" min="0" step="0.01" value={draft.costPerPair} onChange={e => setDraftField("costPerPair", e.target.value)} placeholder="0.00" aria-label="Cost per pair in INR" /></td>
+    <td className="px-3 py-2"><SearchSelect className={cell} master="Unit of Measure" value={draft.uom} onChange={v => setDraftField("uom", v)} options={uoms} placeholder="UOM" ariaLabel="Unit of measure" /></td>
+    <td className="px-3 py-2"><input className={cell} type="number" min="0" step="0.001" value={draft.usageQty} onChange={e => setDraftField("usageQty", e.target.value)} placeholder="Qty" aria-label="Usage per pair" /></td>
+    <td className="px-3 py-2"><input className={cell} type="number" min="0" step="0.01" value={draft.costPerPair} onChange={e => setDraftField("costPerPair", e.target.value)} placeholder="0.00" aria-label="Cost per pair in INR" /></td>
     <td className="px-3 py-2 text-right"><div className="inline-flex gap-1">
       <button onClick={() => void saveLine()} disabled={saving} title="Save line" className="rounded-md border border-[#d7e1ec] p-1.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"><Check size={14} /></button>
       <button onClick={() => setDraft(null)} title="Cancel" className="rounded-md border border-[#d7e1ec] p-1.5 text-[#718096] hover:bg-slate-50"><X size={14} /></button></div></td>
@@ -282,8 +282,8 @@ export default function BomBotPage({ bomType = "BOM" }: { bomType?: BomType }) {
     {!isBot && <Card title={activeHeader ? `BOM lines · ${activeHeader.article}` : "BOM lines"}>
       {!activeId ? <div className="rounded-lg border border-dashed border-[#dce4ec] py-10 text-center text-xs text-[#718096]">Save or open a main-content record above to add its BOM lines.</div>
       : <>
-        <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[760px] text-left text-xs">
-          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="px-3 py-3">Component</th><th className="px-3 py-3">Material</th><th className="px-3 py-3">UOM</th><th className="px-3 py-3">Usage / pair</th><th className="px-3 py-3">Cost / pair (INR)</th><th className="px-3 py-3 text-right"></th></tr></thead>
+        <div className="overflow-x-auto rounded-lg"><table className="w-full min-w-[1040px] table-fixed text-left text-xs">
+          <thead className="bg-[#f4f7fa] text-[10px] font-bold uppercase tracking-wide text-[#718096]"><tr><th className="w-[180px] px-3 py-3">Component</th><th className="min-w-[320px] px-3 py-3">Material</th><th className="w-[120px] px-3 py-3">UOM</th><th className="w-[130px] px-3 py-3">Usage / pair</th><th className="w-[150px] px-3 py-3">Cost / pair (INR)</th><th className="w-[84px] px-3 py-3 text-right"></th></tr></thead>
           <tbody>
             {loading ? <tr><td colSpan={6} className="p-6 text-center text-[#718096]">Loading BOM…</td></tr>
             : lines.length === 0 && !draft ? <tr><td colSpan={6} className="p-6 text-center text-[#718096]">No BOM lines yet. Use “Add BOM line” to start.</td></tr>
